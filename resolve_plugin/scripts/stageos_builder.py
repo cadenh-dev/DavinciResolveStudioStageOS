@@ -1196,6 +1196,17 @@ def build_scene(
         )
 
 
+def _require_fusion_tools(resolve: Any, tool_ids: Sequence[str]) -> None:
+    fusion = _call("get Fusion registry", _require_method(resolve, "Fusion", "get Fusion registry"))
+    find = _require_method(fusion, "FindReg", "look up Fusion operator")
+    missing = [tool_id for tool_id in tool_ids if not _call(f"look up Fusion operator {tool_id}", find, tool_id)]
+    if missing:
+        message = "Resolve has not registered Fusion tools: " + ", ".join(missing) + "."
+        if any(tool_id.startswith("Fuse.StageOS") for tool_id in missing):
+            message += " Install the StageOS plugin and restart Resolve before building."
+        raise ResolveBuildError(message)
+
+
 def _build_locked(
     compiled: CompiledScene,
     graph: Any,
@@ -1215,6 +1226,7 @@ def _build_locked(
     base_name: str,
 ) -> dict:
     manager, project, media_pool = _project_and_resolve(resolve)
+    _require_fusion_tools(resolve, graph.tool_ids)
     get_page = getattr(resolve, "GetCurrentPage", None)
     open_page = getattr(resolve, "OpenPage", None)
     original_page = get_page() if callable(get_page) and callable(open_page) else None

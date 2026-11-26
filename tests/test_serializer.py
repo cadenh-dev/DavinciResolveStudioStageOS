@@ -158,6 +158,8 @@ def test_media_offline_and_online_bindings():
 
         online = compile_fusion(compiled, media_ids={image: "pool-id"})
         assert "MediaIn = " in online.comp
+        assert " = BetterResize {" in online.comp
+        assert "BetterResize" in online.tool_ids
         assert 'MediaID = Input { Value = "pool-id" }' in online.comp
         assert 'MEDIA_ID = "pool-id"' in online.comp
         assert "Unbound source" not in online.comp

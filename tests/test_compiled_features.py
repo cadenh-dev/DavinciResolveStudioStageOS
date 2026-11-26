@@ -321,3 +321,23 @@ def test_voice_call_serialized_speaking_control_changes_with_time():
     assert (8, 1.0) in keys
     assert _step_value(keys, 16) == 0.0
     assert len({value for _, value in keys}) > 2
+
+
+def test_pixelation_uses_registered_resolve_operator():
+    scene = _scene(
+        [_note()],
+        actions=[{
+            "action": "filter",
+            "target_window_id": "n",
+            "start_frame": 0,
+            "duration_frames": 1,
+            "params": {"mode": "pixelate", "rect": {"x": 10, "y": 10, "width": 80, "height": 60}},
+        }],
+    )
+    graph = compile_fusion(compile_scene(scene))
+    operator = "ofx.com.blackmagicdesign.resolvefx.MosaicBlur"
+    mosaic = _block(graph.settings, "\n      WnMosaic = ")
+    assert operator in graph.tool_ids
+    assert mosaic.startswith(f"WnMosaic = {operator} {{")
+    assert "Source = Input { SourceOp" in mosaic
+    assert 'EffectMask = Input { SourceOp = "WnFilterMask"' in mosaic

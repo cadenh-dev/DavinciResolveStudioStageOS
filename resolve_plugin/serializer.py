@@ -43,6 +43,7 @@ class FusionGraph:
     settings: str
     comp: str
     media: tuple[Binding, ...]
+    tool_ids: tuple[str, ...]
 
 
 IMAGE_SUFFIXES = frozenset(
@@ -854,7 +855,7 @@ class _Builder:
         resize = self.add(
             "Resize",
             _Ctor(
-                "Resize",
+                "BetterResize",
                 (
                     (
                         "Inputs",
@@ -1561,7 +1562,7 @@ class _Builder:
                     avatar_resize = self.add(
                         "AvatarResize",
                         _Ctor(
-                            "Resize",
+                            "BetterResize",
                             (
                                 (
                                     "Inputs",
@@ -1823,14 +1824,13 @@ class _Builder:
             )
             if mode == "pixelate":
                 node_inputs = _table(
-                    ("Input", _src(content)),
-                    ("XSize", _inp(0.04)),
-                    ("YSize", _inp(0.04)),
+                    ("Source", _src(content)),
+                    ("PixelFrequency", _inp(42)),
                     ("EffectMask", _src(mask, "Mask")),
                 )
                 content = self.add(
                     prefix + "Mosaic",
-                    _Ctor("MosaicBlur", (("Inputs", node_inputs),)),
+                    _Ctor("ofx.com.blackmagicdesign.resolvefx.MosaicBlur", (("Inputs", node_inputs),)),
                     4,
                 )
             else:
@@ -2263,7 +2263,12 @@ def compile_fusion(
     bindings = _collect_bindings(compiled)
     builder = _Builder(compiled, media_ids or {}, frame_offset, bindings, media_frames or {})
     settings, comp = builder.build()
-    return FusionGraph(settings=settings, comp=comp, media=bindings)
+    tool_ids = {tool.name for tool in builder.tools.values()}
+    if bindings:
+        tool_ids.update(("MediaIn", "BetterResize"))
+    if any(binding.kind == "video" for binding in bindings):
+        tool_ids.add("TimeStretcher")
+    return FusionGraph(settings=settings, comp=comp, media=bindings, tool_ids=tuple(sorted(tool_ids)))
 
 
 def _atomic_write(path: Path, text: str) -> None:

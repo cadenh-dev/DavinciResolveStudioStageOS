@@ -330,7 +330,14 @@ class FakeProjectManager:
 class FakeResolve:
     def __init__(self, project: FakeProject) -> None:
         self.manager = FakeProjectManager(project)
+        self.missing_tools = set()
         project.manager = self.manager
+
+    def Fusion(self):
+        return self
+
+    def FindReg(self, tool_id):
+        return None if tool_id in self.missing_tools else tool_id
 
     def GetProjectManager(self):
         return self.manager
@@ -680,3 +687,15 @@ def test_new_timeline_can_start_from_project_with_no_timelines(tmp_path, monkeyp
     result = builder.build_scene(scene, resolve=resolve, output_dir=tmp_path / "out")
     assert project.current.name == result["timeline_name"]
     assert len(project.timelines) == 1
+
+
+def test_unregistered_fuse_stops_build_before_timeline_changes(tmp_path, monkeypatch):
+    scene = _scene()
+    resolve, project = _setup(tmp_path, monkeypatch, scene)
+    resolve.missing_tools.add("Fuse.StageOSCursor")
+
+    with pytest.raises(builder.ResolveBuildError, match=r"Fuse\.StageOSCursor.*restart Resolve"):
+        builder.build_scene(scene, resolve=resolve, output_dir=tmp_path / "out")
+    assert len(project.timelines) == 1
+    assert not project.media_pool.import_calls
+    assert not project.current.append_calls
