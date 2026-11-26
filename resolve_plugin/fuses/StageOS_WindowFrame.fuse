@@ -1,0 +1,375 @@
+-- StageOS Window Frame
+-- Draws a rounded desktop window chrome, content mask, shadow and badge.
+
+FuRegisterClass("StageOSWindowFrame", CT_Tool, {
+	REGS_Name = "StageOS Window Frame",
+	REGS_Category = "StageOS",
+	REGS_OpIconString = "SOSW",
+	REGS_OpDescription = "Rounded window frame with content mask, traffic controls and optional webcam badge",
+	REG_NoObjMatCtrls = true,
+})
+
+StageOSWindowFrameParams = [[
+	float design[2];
+	int outSize[2];
+	int srcSize[2];
+	float rect[4];
+	float radius;
+	float softness;
+	int theme;
+	int style;
+	float titleHeight;
+	int hasInput;
+]]
+
+StageOSWindowFrameSource = [[
+__DEVICE__ float4 sos_rgba(float r, float g, float b, float a)
+{
+	float4 c;
+	c.x = r;
+	c.y = g;
+	c.z = b;
+	c.w = a;
+	return c;
+}
+
+__DEVICE__ float4 sos_scale(float4 c, float a)
+{
+	float4 o;
+	o.x = c.x * a;
+	o.y = c.y * a;
+	o.z = c.z * a;
+	o.w = c.w * a;
+	return o;
+}
+
+__DEVICE__ float4 sos_over(float4 fg, float4 bg)
+{
+	float4 o;
+	o.x = fg.x + bg.x * (1.0f - fg.w);
+	o.y = fg.y + bg.y * (1.0f - fg.w);
+	o.z = fg.z + bg.z * (1.0f - fg.w);
+	o.w = fg.w + bg.w * (1.0f - fg.w);
+	return o;
+}
+
+__DEVICE__ float sos_cov(float d)
+{
+	return _saturatef(0.5f - d);
+}
+
+__DEVICE__ float sos_sd_roundrect(float px, float py, float cx, float cy,
+	float hx, float hy, float r)
+{
+	float qx = _fabs(px - cx) - hx + r;
+	float qy = _fabs(py - cy) - hy + r;
+	float ox = _fmaxf(qx, 0.0f);
+	float oy = _fmaxf(qy, 0.0f);
+	return _sqrtf(ox * ox + oy * oy) + _fminf(_fmaxf(qx, qy), 0.0f) - r;
+}
+
+__DEVICE__ float sos_sd_box(float px, float py, float x0, float y0, float x1, float y1)
+{
+	float dx = _fmaxf(x0 - px, px - x1);
+	float dy = _fmaxf(y0 - py, py - y1);
+	return _fmaxf(dx, dy);
+}
+
+__DEVICE__ float sos_sd_circle(float px, float py, float cx, float cy, float r)
+{
+	float dx = px - cx;
+	float dy = py - cy;
+	return _sqrtf(dx * dx + dy * dy) - r;
+}
+
+__KERNEL__ void StageOSWindowFrameKernel(__CONSTANTREF__ StageOSWindowFrameParams *params,
+	__TEXTURE2D__ src,
+	__TEXTURE2D_WRITE__ dst)
+{
+	DEFINE_KERNEL_ITERATORS_XY(x, y)
+	if (x < params->outSize[0] && y < params->outSize[1])
+	{
+		float pw = (float)params->outSize[0];
+		float ph = (float)params->outSize[1];
+		float dw = params->design[0];
+		float dh = params->design[1];
+		float px = (x + 0.5f) * dw / pw;
+		float py = (ph - y - 0.5f) * dh / ph;
+
+		float rx = params->rect[0];
+		float ry = params->rect[1];
+		float rw = _fmaxf(params->rect[2], 1.0f);
+		float rh = _fmaxf(params->rect[3], 1.0f);
+		float hx = rw * 0.5f;
+		float hy = rh * 0.5f;
+		float cx = rx + hx;
+		float cy = ry + hy;
+		float rmax = _fminf(hx, hy);
+		float r = _clampf(params->radius, 0.0f, rmax);
+		float soft = _fmaxf(params->softness, 0.0f);
+
+		int light = params->theme == 0;
+		int style = params->style;
+
+		float4 col;
+		col.x = 0.0f;
+		col.y = 0.0f;
+		col.z = 0.0f;
+		col.w = 0.0f;
+
+		float body = sos_cov(sos_sd_roundrect(px, py, cx, cy, hx, hy, r));
+
+		/* Shadow sits seven pixels lower and is only visible outside the body. */
+		float shadowD = sos_sd_roundrect(px, py, cx, cy + 7.0f, hx, hy, r);
+		float outside = 1.0f - body;
+		float sd = _fmaxf(shadowD, 0.0f);
+		float denom = _fmaxf(1.0f, soft * soft);
+		float shadowA = 0.25f * _expf(-(sd * sd) / denom) * outside;
+		col = sos_over(sos_rgba(0.0f, 0.0f, 0.0f, shadowA), col);
+
+		float4 bodyColor = light ? sos_rgba(0.9843f, 0.9882f, 0.9961f, 1.0f)
+			: sos_rgba(0.1451f, 0.1569f, 0.1843f, 1.0f);
+		col = sos_over(sos_scale(bodyColor, body), col);
+
+		/* Content is sampled only inside the rounded region. */
+		if (params->hasInput != 0 && body > 0.0f)
+		{
+			float sx = (x + 0.5f) * (float)params->srcSize[0] / pw;
+			float sy = (y + 0.5f) * (float)params->srcSize[1] / ph;
+			float u = sx / (float)params->srcSize[0];
+			float v = sy / (float)params->srcSize[1];
+			float4 content = _tex2DVec4(src, u, v);
+			content.x *= body;
+			content.y *= body;
+			content.z *= body;
+			content.w *= body;
+			col = sos_over(content, col);
+		}
+
+		float th = _fminf(_fmaxf(params->titleHeight, 0.0f), rh);
+		float bandBottom = ry + th;
+
+		if (style == 0 || style == 3)
+		{
+			float bandD = sos_sd_box(px, py, rx, ry, rx + rw, bandBottom);
+			float bandA = sos_cov(bandD) * body;
+			float4 bandColor = light ? sos_rgba(0.9255f, 0.9373f, 0.9529f, 1.0f)
+				: sos_rgba(0.1922f, 0.2118f, 0.2510f, 1.0f);
+			col = sos_over(sos_scale(bandColor, bandA), col);
+		}
+
+		if (style == 0 || style == 1)
+		{
+			float ctrlY = (style == 0) ? (ry + th * 0.5f) : (ry + 16.0f);
+			float4 red = sos_rgba(1.0f, 0.372f, 0.341f, 1.0f);
+			float4 yellow = sos_rgba(0.996f, 0.737f, 0.180f, 1.0f);
+			float4 green = sos_rgba(0.157f, 0.784f, 0.251f, 1.0f);
+			int i;
+			for (i = 0; i < 3; i++)
+			{
+				float ccx = rx + 18.0f + (float)i * 15.0f;
+				if (ccx + 4.0f <= rx + rw - 2.0f &&
+					ctrlY - 4.0f >= ry && ctrlY + 4.0f <= ry + rh)
+				{
+					float cd = sos_sd_circle(px, py, ccx, ctrlY, 4.0f);
+					float ca = sos_cov(cd);
+					float4 dot = red;
+					if (i == 1) dot = yellow;
+					if (i == 2) dot = green;
+					col = sos_over(sos_scale(dot, ca), col);
+				}
+			}
+		}
+
+		if (style == 3 && th >= 14.0f && rw >= 80.0f)
+		{
+			float badgeW = 48.0f;
+			float badgeH = _fminf(24.0f, th - 10.0f);
+			float badgeX = rx + rw - 10.0f - badgeW;
+			float badgeY = ry + (th - badgeH) * 0.5f;
+			float badgeR = _fminf(badgeH * 0.5f, badgeW * 0.5f);
+			float bd = sos_sd_roundrect(px, py, badgeX + badgeW * 0.5f,
+				badgeY + badgeH * 0.5f, badgeW * 0.5f, badgeH * 0.5f, badgeR);
+			float ba = sos_cov(bd);
+			col = sos_over(sos_scale(sos_rgba(0.89f, 0.22f, 0.22f, 1.0f), ba), col);
+
+			float recX = badgeX + badgeW - 10.0f;
+			float recY = badgeY + badgeH * 0.5f;
+			float rd = sos_sd_circle(px, py, recX, recY, 3.0f);
+			col = sos_over(sos_scale(sos_rgba(1.0f, 1.0f, 1.0f, 1.0f), sos_cov(rd)), col);
+		}
+
+		/* One-pixel slate border drawn above the content and chrome. */
+		float ihx = _fmaxf(hx - 1.0f, 0.0f);
+		float ihy = _fmaxf(hy - 1.0f, 0.0f);
+		float ir = _fmaxf(r - 1.0f, 0.0f);
+		float inner = sos_cov(sos_sd_roundrect(px, py, cx, cy, ihx, ihy, ir));
+		float borderA = _saturatef(body - inner);
+		float4 borderColor = light ? sos_rgba(0.42f, 0.46f, 0.53f, 0.92f)
+			: sos_rgba(0.36f, 0.39f, 0.45f, 0.92f);
+		col = sos_over(sos_scale(borderColor, borderA), col);
+
+		_tex2DVec4Write(dst, x, y, col);
+	}
+}
+]]
+
+function Create()
+	InWidth = self:AddInput("Width", "Width", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 1920,
+	})
+	InHeight = self:AddInput("Height", "Height", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 1080,
+	})
+	InWindowX = self:AddInput("Window X", "WindowX", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 240,
+	})
+	InWindowY = self:AddInput("Window Y", "WindowY", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 160,
+	})
+	InWindowWidth = self:AddInput("Window Width", "WindowWidth", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 960,
+	})
+	InWindowHeight = self:AddInput("Window Height", "WindowHeight", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 600,
+	})
+	InRadius = self:AddInput("Radius", "Radius", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 12,
+	})
+	InShadowSoftness = self:AddInput("Shadow Softness", "ShadowSoftness", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 20,
+	})
+	InTheme = self:AddInput("Theme", "Theme", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
+	InStyle = self:AddInput("Style", "Style", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
+	InTitleHeight = self:AddInput("Title Height", "TitleHeight", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 36,
+	})
+	InImage = self:AddInput("Input", "Input", {
+		LINKID_DataType = "Image",
+		LINK_Main = 1,
+	})
+	OutImage = self:AddOutput("Output", "Output", {
+		LINKID_DataType = "Image",
+		LINK_Main = 1,
+	})
+end
+
+function Process(req)
+	local img = InImage:GetValue(req)
+	local widthValue = InWidth:GetValue(req).Value
+	local heightValue = InHeight:GetValue(req).Value
+	local designW = math.max(1, math.floor(widthValue + 0.5))
+	local designH = math.max(1, math.floor(heightValue + 0.5))
+
+	local out
+	if img ~= nil then
+		out = Image({ IMG_Like = img, IMG_Depth = 3 })
+	else
+		out = Image({
+			IMG_Document = self.Comp,
+			IMG_Width = designW,
+			IMG_Height = designH,
+			IMG_Depth = 3,
+		})
+	end
+	if out == nil then
+		print("StageOS Window Frame: could not allocate the output image.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	local src = img
+	local hasInput = 1
+	if src == nil then
+		hasInput = 0
+		src = Image({
+			IMG_Document = self.Comp,
+			IMG_Width = 1,
+			IMG_Height = 1,
+			IMG_Depth = 3,
+		})
+		if src == nil then
+			print("StageOS Window Frame: could not allocate the fallback input image.")
+			OutImage:Set(req, nil)
+			return
+		end
+	end
+
+	local srcW = math.max(1, math.floor(src.Width + 0.5))
+	local srcH = math.max(1, math.floor(src.Height + 0.5))
+	local outW = math.max(1, math.floor(out.Width + 0.5))
+	local outH = math.max(1, math.floor(out.Height + 0.5))
+
+	local style = math.floor(InStyle:GetValue(req).Value + 0.5)
+	local theme = math.floor(InTheme:GetValue(req).Value + 0.5)
+	local rectX = InWindowX:GetValue(req).Value
+	local rectY = InWindowY:GetValue(req).Value
+	local rectW = InWindowWidth:GetValue(req).Value
+	local rectH = InWindowHeight:GetValue(req).Value
+
+	local node = DVIPComputeNode(req, "StageOSWindowFrameKernel",
+		StageOSWindowFrameSource, "StageOSWindowFrameParams", StageOSWindowFrameParams)
+	if node == nil then
+		print("StageOS Window Frame: could not create the GPU compute node.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	local params = node:GetParamBlock(StageOSWindowFrameParams)
+	params.design[0] = designW
+	params.design[1] = designH
+	params.outSize[0] = outW
+	params.outSize[1] = outH
+	params.srcSize[0] = srcW
+	params.srcSize[1] = srcH
+	params.rect[0] = rectX
+	params.rect[1] = rectY
+	params.rect[2] = rectW
+	params.rect[3] = rectH
+	params.radius = InRadius:GetValue(req).Value
+	params.softness = InShadowSoftness:GetValue(req).Value
+	params.theme = (theme == 0) and 0 or 1
+	params.style = style
+	params.titleHeight = InTitleHeight:GetValue(req).Value
+	params.hasInput = hasInput
+	node:SetParamBlock(params)
+
+	node:AddSampler("StageOSSrcSampler", TEX_FILTER_MODE_LINEAR,
+		TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
+	node:AddInput("src", src)
+	node:AddOutput("dst", out)
+
+	if not node:RunSession(req) then
+		print("StageOS Window Frame: the GPU kernel failed to render.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	OutImage:Set(req, out)
+end

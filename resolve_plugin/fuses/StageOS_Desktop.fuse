@@ -1,0 +1,329 @@
+-- StageOS Desktop
+-- Fills a desktop canvas with a wallpaper, dock and default icon grid.
+
+FuRegisterClass("StageOSDesktop", CT_Tool, {
+	REGS_Name = "StageOS Desktop",
+	REGS_Category = "StageOS",
+	REGS_OpIconString = "SOSD",
+	REGS_OpDescription = "Desktop canvas with cover wallpaper, dock and default icon grid",
+	REG_NoObjMatCtrls = true,
+})
+
+StageOSDesktopParams = [[
+	int design[2];
+	int outSize[2];
+	int srcSize[2];
+	int theme;
+	float wallpaper[4];
+	int dockEnabled;
+	int iconCount;
+	int hasInput;
+]]
+
+StageOSDesktopSource = [[
+__DEVICE__ float4 sos_rgba(float r, float g, float b, float a)
+{
+	float4 c;
+	c.x = r;
+	c.y = g;
+	c.z = b;
+	c.w = a;
+	return c;
+}
+
+__DEVICE__ float4 sos_scale(float4 c, float a)
+{
+	float4 o;
+	o.x = c.x * a;
+	o.y = c.y * a;
+	o.z = c.z * a;
+	o.w = c.w * a;
+	return o;
+}
+
+__DEVICE__ float4 sos_over(float4 fg, float4 bg)
+{
+	float4 o;
+	o.x = fg.x + bg.x * (1.0f - fg.w);
+	o.y = fg.y + bg.y * (1.0f - fg.w);
+	o.z = fg.z + bg.z * (1.0f - fg.w);
+	o.w = fg.w + bg.w * (1.0f - fg.w);
+	return o;
+}
+
+__DEVICE__ float sos_cov(float d)
+{
+	return _saturatef(0.5f - d);
+}
+
+__DEVICE__ float sos_sd_roundrect(float px, float py, float cx, float cy,
+	float hx, float hy, float r)
+{
+	float qx = _fabs(px - cx) - hx + r;
+	float qy = _fabs(py - cy) - hy + r;
+	float ox = _fmaxf(qx, 0.0f);
+	float oy = _fmaxf(qy, 0.0f);
+	return _sqrtf(ox * ox + oy * oy) + _fminf(_fmaxf(qx, qy), 0.0f) - r;
+}
+
+__DEVICE__ float4 sos_dock_icon_color(int i)
+{
+	if (i == 0) return sos_rgba(0.36f, 0.60f, 0.93f, 1.0f);
+	if (i == 1) return sos_rgba(0.40f, 0.78f, 0.55f, 1.0f);
+	if (i == 2) return sos_rgba(0.98f, 0.68f, 0.30f, 1.0f);
+	if (i == 3) return sos_rgba(0.62f, 0.48f, 0.90f, 1.0f);
+	return sos_rgba(0.90f, 0.40f, 0.45f, 1.0f);
+}
+
+__KERNEL__ void StageOSDesktopKernel(__CONSTANTREF__ StageOSDesktopParams *params,
+	__TEXTURE2D__ src,
+	__TEXTURE2D_WRITE__ dst)
+{
+	DEFINE_KERNEL_ITERATORS_XY(x, y)
+	if (x < params->outSize[0] && y < params->outSize[1])
+	{
+		float pw = (float)params->outSize[0];
+		float ph = (float)params->outSize[1];
+		float dw = (float)params->design[0];
+		float dh = (float)params->design[1];
+		float px = (x + 0.5f) * dw / pw;
+		float py = (ph - y - 0.5f) * dh / ph;
+
+		int light = params->theme == 0;
+		float wa = _clampf(params->wallpaper[3], 0.0f, 1.0f);
+
+		float4 col = sos_rgba(
+			params->wallpaper[0] * wa,
+			params->wallpaper[1] * wa,
+			params->wallpaper[2] * wa,
+			wa);
+
+		/* Wallpaper is cover-scaled and centred, then laid over the fill. */
+		if (params->hasInput != 0)
+		{
+			float sw = (float)params->srcSize[0];
+			float sh = (float)params->srcSize[1];
+			float scale = _fmaxf(pw / sw, ph / sh);
+			float drawW = sw * scale;
+			float drawH = sh * scale;
+			float ox = (pw - drawW) * 0.5f;
+			float oy = (ph - drawH) * 0.5f;
+			float sx = (x + 0.5f - ox) / scale;
+			float sy = (y + 0.5f - oy) / scale;
+			if (sx >= 0.0f && sx <= sw && sy >= 0.0f && sy <= sh)
+			{
+				sx = _clampf(sx, 0.0f, sw);
+				sy = _clampf(sy, 0.0f, sh);
+				float4 wp = _tex2DVec4(src, sx / sw, sy / sh);
+				col = sos_over(wp, col);
+			}
+		}
+
+		if (params->dockEnabled != 0)
+		{
+			float margin = 24.0f;
+			float dockW = _fminf(420.0f, dw - margin * 2.0f);
+			float dockH = 57.0f;
+			if (dockW >= 60.0f && dh >= dockH + 18.0f)
+			{
+				float dockX = (dw - dockW) * 0.5f;
+				float dockY = dh - 18.0f - dockH;
+				float dockR = _fminf(15.0f, _fminf(dockW, dockH) * 0.5f);
+				float dockD = sos_sd_roundrect(px, py,
+					dockX + dockW * 0.5f, dockY + dockH * 0.5f,
+					dockW * 0.5f, dockH * 0.5f, dockR);
+				float dockA = sos_cov(dockD);
+				float panelA = light ? 0.55f : 0.62f;
+				float4 panel = light ? sos_rgba(1.0f, 1.0f, 1.0f, panelA)
+					: sos_rgba(0.16f, 0.17f, 0.20f, panelA);
+				col = sos_over(sos_scale(panel, dockA), col);
+
+				float midY = dockY + dockH * 0.5f;
+				int i;
+				for (i = 0; i < 5; i++)
+				{
+					float icx = dw * 0.5f + ((float)i - 2.0f) * 42.0f;
+					if (icx - 12.0f >= dockX + 8.0f && icx + 12.0f <= dockX + dockW - 8.0f)
+					{
+						float icoD = sos_sd_roundrect(px, py, icx, midY, 12.0f, 12.0f, 6.0f);
+						float icoA = sos_cov(icoD);
+						col = sos_over(sos_scale(sos_dock_icon_color(i), icoA), col);
+					}
+				}
+			}
+		}
+
+		if (params->iconCount > 0)
+		{
+			int count = params->iconCount;
+			if (count > 24) count = 24;
+			float4 iconColor = light ? sos_rgba(0.42f, 0.50f, 0.64f, 1.0f)
+				: sos_rgba(0.56f, 0.63f, 0.76f, 1.0f);
+			int i;
+			for (i = 0; i < count; i++)
+			{
+				int column = i / 6;
+				int row = i % 6;
+				float ccx = dw - 54.0f - (float)column * 54.0f;
+				float ccy = 54.0f + (float)row * 54.0f;
+				float x0 = ccx - 20.0f;
+				float y0 = ccy - 18.0f;
+				if (x0 >= 0.0f && y0 >= 0.0f && x0 + 40.0f <= dw && y0 + 36.0f <= dh)
+				{
+					/* Small top tab sits behind the main folder body. */
+					float tabD = sos_sd_roundrect(px, py, x0 + 10.0f, y0 + 5.0f,
+						8.0f, 5.0f, 3.0f);
+					col = sos_over(sos_scale(iconColor, sos_cov(tabD)), col);
+					float bodyD = sos_sd_roundrect(px, py, x0 + 20.0f, y0 + 22.0f,
+						20.0f, 14.0f, 4.0f);
+					col = sos_over(sos_scale(iconColor, sos_cov(bodyD)), col);
+				}
+			}
+		}
+
+		_tex2DVec4Write(dst, x, y, col);
+	}
+}
+]]
+
+function Create()
+	InWidth = self:AddInput("Width", "Width", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 1920,
+	})
+	InHeight = self:AddInput("Height", "Height", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 1080,
+	})
+	InTheme = self:AddInput("Theme", "Theme", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
+	InWallpaperRed = self:AddInput("Wallpaper Red", "WallpaperRed", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0.86,
+	})
+	InWallpaperGreen = self:AddInput("Wallpaper Green", "WallpaperGreen", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0.90,
+	})
+	InWallpaperBlue = self:AddInput("Wallpaper Blue", "WallpaperBlue", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0.93,
+	})
+	InWallpaperAlpha = self:AddInput("Wallpaper Alpha", "WallpaperAlpha", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 1,
+	})
+	InDockEnabled = self:AddInput("Dock Enabled", "DockEnabled", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
+	InIconCount = self:AddInput("Icon Count", "IconCount", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
+	InImage = self:AddInput("Input", "Input", {
+		LINKID_DataType = "Image",
+		LINK_Main = 1,
+	})
+	OutImage = self:AddOutput("Output", "Output", {
+		LINKID_DataType = "Image",
+		LINK_Main = 1,
+	})
+end
+
+function Process(req)
+	local widthValue = InWidth:GetValue(req).Value
+	local heightValue = InHeight:GetValue(req).Value
+	local designW = math.max(1, math.floor(widthValue + 0.5))
+	local designH = math.max(1, math.floor(heightValue + 0.5))
+
+	local out = Image({
+		IMG_Document = self.Comp,
+		IMG_Width = designW,
+		IMG_Height = designH,
+		IMG_Depth = 3,
+	})
+	if out == nil then
+		print("StageOS Desktop: could not allocate the output image.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	local img = InImage:GetValue(req)
+	local src = img
+	local hasInput = 1
+	if src == nil then
+		hasInput = 0
+		src = Image({
+			IMG_Document = self.Comp,
+			IMG_Width = 1,
+			IMG_Height = 1,
+			IMG_Depth = 3,
+		})
+		if src == nil then
+			print("StageOS Desktop: could not allocate the fallback wallpaper image.")
+			OutImage:Set(req, nil)
+			return
+		end
+	end
+
+	local srcW = math.max(1, math.floor(src.Width + 0.5))
+	local srcH = math.max(1, math.floor(src.Height + 0.5))
+	local outW = math.max(1, math.floor(out.Width + 0.5))
+	local outH = math.max(1, math.floor(out.Height + 0.5))
+
+	local node = DVIPComputeNode(req, "StageOSDesktopKernel",
+		StageOSDesktopSource, "StageOSDesktopParams", StageOSDesktopParams)
+	if node == nil then
+		print("StageOS Desktop: could not create the GPU compute node.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	local theme = math.floor(InTheme:GetValue(req).Value + 0.5)
+	local dock = InDockEnabled:GetValue(req).Value
+	local icons = math.floor(InIconCount:GetValue(req).Value + 0.5)
+	if icons < 0 then icons = 0 end
+	if icons > 24 then icons = 24 end
+
+	local params = node:GetParamBlock(StageOSDesktopParams)
+	params.design[0] = designW
+	params.design[1] = designH
+	params.outSize[0] = outW
+	params.outSize[1] = outH
+	params.srcSize[0] = srcW
+	params.srcSize[1] = srcH
+	params.theme = (theme == 0) and 0 or 1
+	params.wallpaper[0] = InWallpaperRed:GetValue(req).Value
+	params.wallpaper[1] = InWallpaperGreen:GetValue(req).Value
+	params.wallpaper[2] = InWallpaperBlue:GetValue(req).Value
+	params.wallpaper[3] = InWallpaperAlpha:GetValue(req).Value
+	params.dockEnabled = (dock >= 0.5) and 1 or 0
+	params.iconCount = icons
+	params.hasInput = hasInput
+	node:SetParamBlock(params)
+
+	node:AddSampler("StageOSSrcSampler", TEX_FILTER_MODE_LINEAR,
+		TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
+	node:AddInput("src", src)
+	node:AddOutput("dst", out)
+
+	if not node:RunSession(req) then
+		print("StageOS Desktop: the GPU kernel failed to render.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	OutImage:Set(req, out)
+end

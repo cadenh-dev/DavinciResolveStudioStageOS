@@ -1,0 +1,320 @@
+-- StageOS Cursor
+-- Draws the StageOS pointer, highlight ring or arrow over the incoming image.
+
+FuRegisterClass("StageOSCursor", CT_Tool, {
+	REGS_Name = "StageOS Cursor",
+	REGS_Category = "StageOS",
+	REGS_OpIconString = "SOSC",
+	REGS_OpDescription = "Pointer, highlight or arrow cursor with optional custom glyph",
+	REG_NoObjMatCtrls = true,
+})
+
+StageOSCursorParams = [[
+	float design[2];
+	int outSize[2];
+	int glyphSize[2];
+	float pos[2];
+	float angle;
+	float scale;
+	int mode;
+	int hasGlyph;
+]]
+
+StageOSCursorSource = [[
+__DEVICE__ float4 sos_rgba(float r, float g, float b, float a)
+{
+	float4 c;
+	c.x = r;
+	c.y = g;
+	c.z = b;
+	c.w = a;
+	return c;
+}
+
+__DEVICE__ float4 sos_scale(float4 c, float a)
+{
+	float4 o;
+	o.x = c.x * a;
+	o.y = c.y * a;
+	o.z = c.z * a;
+	o.w = c.w * a;
+	return o;
+}
+
+__DEVICE__ float4 sos_over(float4 fg, float4 bg)
+{
+	float4 o;
+	o.x = fg.x + bg.x * (1.0f - fg.w);
+	o.y = fg.y + bg.y * (1.0f - fg.w);
+	o.z = fg.z + bg.z * (1.0f - fg.w);
+	o.w = fg.w + bg.w * (1.0f - fg.w);
+	return o;
+}
+
+__DEVICE__ float sos_cov(float d)
+{
+	return _saturatef(0.5f - d);
+}
+
+__DEVICE__ float sos_seg_dist(float2 p, float2 a, float2 b)
+{
+	float2 pa;
+	pa.x = p.x - a.x;
+	pa.y = p.y - a.y;
+	float2 ba;
+	ba.x = b.x - a.x;
+	ba.y = b.y - a.y;
+	float denom = ba.x * ba.x + ba.y * ba.y;
+	float h = 0.0f;
+	if (denom > 1.0e-8f)
+	{
+		h = (pa.x * ba.x + pa.y * ba.y) / denom;
+		h = _clampf(h, 0.0f, 1.0f);
+	}
+	float qx = pa.x - ba.x * h;
+	float qy = pa.y - ba.y * h;
+	return _sqrtf(qx * qx + qy * qy);
+}
+
+__DEVICE__ float sos_poly_sdf(float px, float py, float2 *v, int n)
+{
+	float2 p;
+	p.x = px;
+	p.y = py;
+	float d = 1.0e20f;
+	int inside = 0;
+	int i;
+	for (i = 0; i < n; i++)
+	{
+		int j = (i + 1) % n;
+		float sd = sos_seg_dist(p, v[i], v[j]);
+		d = _fminf(d, sd);
+		if (((v[i].y > p.y) != (v[j].y > p.y)) &&
+			(p.x < (v[j].x - v[i].x) * (p.y - v[i].y) / (v[j].y - v[i].y) + v[i].x))
+		{
+			inside = 1 - inside;
+		}
+	}
+	return inside ? -d : d;
+}
+
+__DEVICE__ float sos_pointer_sdf(float px, float py)
+{
+	float2 v[7];
+	v[0].x = 0.0f;  v[0].y = 0.0f;
+	v[1].x = 0.0f;  v[1].y = 24.0f;
+	v[2].x = 6.0f;  v[2].y = 18.0f;
+	v[3].x = 11.0f; v[3].y = 28.0f;
+	v[4].x = 15.0f; v[4].y = 26.0f;
+	v[5].x = 10.0f; v[5].y = 16.0f;
+	v[6].x = 20.0f; v[6].y = 16.0f;
+	return sos_poly_sdf(px, py, v, 7);
+}
+
+__DEVICE__ float sos_arrow_sdf(float px, float py)
+{
+	float2 v[7];
+	v[0].x = 0.0f;   v[0].y = 0.0f;
+	v[1].x = -10.0f; v[1].y = 8.0f;
+	v[2].x = -6.0f;  v[2].y = 8.0f;
+	v[3].x = -6.0f;  v[3].y = 18.0f;
+	v[4].x = 6.0f;   v[4].y = 18.0f;
+	v[5].x = 6.0f;   v[5].y = 8.0f;
+	v[6].x = 10.0f;  v[6].y = 8.0f;
+	return sos_poly_sdf(px, py, v, 7);
+}
+
+__KERNEL__ void StageOSCursorKernel(__CONSTANTREF__ StageOSCursorParams *params,
+	__TEXTURE2D__ src,
+	__TEXTURE2D__ glyph,
+	__TEXTURE2D_WRITE__ dst)
+{
+	DEFINE_KERNEL_ITERATORS_XY(x, y)
+	if (x < params->outSize[0] && y < params->outSize[1])
+	{
+		float pw = (float)params->outSize[0];
+		float ph = (float)params->outSize[1];
+		float dw = params->design[0];
+		float dh = params->design[1];
+		float px = (x + 0.5f) * dw / pw;
+		float py = (ph - y - 0.5f) * dh / ph;
+
+		float u = (x + 0.5f) / pw;
+		float v = (y + 0.5f) / ph;
+		float4 col = _tex2DVec4(src, u, v);
+
+		float s = _fmaxf(params->scale, 0.0001f);
+		float ca = _cosf(params->angle);
+		float sa = _sinf(params->angle);
+		float dx = px - params->pos[0];
+		float dy = py - params->pos[1];
+		float lx = dx * ca + dy * sa;
+		float ly = -dx * sa + dy * ca;
+		float gx = lx / s;
+		float gy = ly / s;
+
+		if (params->hasGlyph != 0)
+		{
+			float gw = (float)params->glyphSize[0];
+			float gh = (float)params->glyphSize[1];
+			if (gx >= 0.0f && gx < gw && gy >= 0.0f && gy < gh)
+			{
+				float4 gc = _tex2DVec4(glyph, gx / gw, 1.0f - gy / gh);
+				col = sos_over(gc, col);
+			}
+		}
+		else
+		{
+			float d;
+			if (params->mode == 2)
+			{
+				d = sos_arrow_sdf(gx, gy) * s;
+			}
+			else
+			{
+				d = sos_pointer_sdf(gx, gy) * s;
+			}
+			float fill = sos_cov(d);
+			float line = _saturatef(sos_cov(d) - sos_cov(d + 1.3f));
+			col = sos_over(sos_scale(sos_rgba(1.0f, 1.0f, 1.0f, 1.0f), fill), col);
+			col = sos_over(sos_scale(sos_rgba(0.04f, 0.04f, 0.05f, 1.0f), line), col);
+		}
+
+		if (params->mode == 1)
+		{
+			float rdx = px - params->pos[0];
+			float rdy = py - params->pos[1];
+			float dist = _sqrtf(rdx * rdx + rdy * rdy);
+			float ring = _saturatef(0.5f - _fabs(dist - 21.0f)) * 0.55f;
+			col = sos_over(sos_scale(sos_rgba(0.30f, 0.56f, 0.98f, 1.0f), ring), col);
+		}
+
+		_tex2DVec4Write(dst, x, y, col);
+	}
+}
+]]
+
+function Create()
+	InX = self:AddInput("X", "X", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 960,
+	})
+	InY = self:AddInput("Y", "Y", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 540,
+	})
+	InVisible = self:AddInput("Visible", "Visible", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 1,
+	})
+	InMode = self:AddInput("Mode", "Mode", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
+	InAngle = self:AddInput("Angle", "Angle", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
+	InScale = self:AddInput("Scale", "Scale", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 1,
+	})
+	InImage = self:AddInput("Input", "Input", {
+		LINKID_DataType = "Image",
+		LINK_Main = 1,
+	})
+	InGlyph = self:AddInput("Glyph", "Glyph", {
+		LINKID_DataType = "Image",
+		LINK_Main = 2,
+	})
+	OutImage = self:AddOutput("Output", "Output", {
+		LINKID_DataType = "Image",
+		LINK_Main = 1,
+	})
+end
+
+function Process(req)
+	local img = InImage:GetValue(req)
+	if img == nil then
+		OutImage:Set(req, nil)
+		return
+	end
+
+	local visible = InVisible:GetValue(req).Value
+	if visible < 0.5 then
+		OutImage:Set(req, img)
+		return
+	end
+
+	local out = Image({ IMG_Like = img, IMG_Depth = 3 })
+	if out == nil then
+		print("StageOS Cursor: could not allocate the output image.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	local glyph = InGlyph:GetValue(req)
+	local hasGlyph = 1
+	if glyph == nil then
+		hasGlyph = 0
+		glyph = Image({
+			IMG_Document = self.Comp,
+			IMG_Width = 1,
+			IMG_Height = 1,
+			IMG_Depth = 3,
+		})
+		if glyph == nil then
+			print("StageOS Cursor: could not allocate the fallback glyph image.")
+			OutImage:Set(req, nil)
+			return
+		end
+	end
+
+	local outW = math.max(1, math.floor(out.Width + 0.5))
+	local outH = math.max(1, math.floor(out.Height + 0.5))
+	local glyphW = math.max(1, math.floor(glyph.Width + 0.5))
+	local glyphH = math.max(1, math.floor(glyph.Height + 0.5))
+
+	local node = DVIPComputeNode(req, "StageOSCursorKernel",
+		StageOSCursorSource, "StageOSCursorParams", StageOSCursorParams)
+	if node == nil then
+		print("StageOS Cursor: could not create the GPU compute node.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	local params = node:GetParamBlock(StageOSCursorParams)
+	params.design[0] = outW
+	params.design[1] = outH
+	params.outSize[0] = outW
+	params.outSize[1] = outH
+	params.glyphSize[0] = glyphW
+	params.glyphSize[1] = glyphH
+	params.pos[0] = InX:GetValue(req).Value
+	params.pos[1] = InY:GetValue(req).Value
+	params.angle = InAngle:GetValue(req).Value * math.pi / 180
+	params.scale = math.max(0.001, InScale:GetValue(req).Value)
+	params.mode = math.floor(InMode:GetValue(req).Value + 0.5)
+	params.hasGlyph = hasGlyph
+	node:SetParamBlock(params)
+
+	node:AddSampler("StageOSSrcSampler", TEX_FILTER_MODE_LINEAR,
+		TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
+	node:AddInput("src", img)
+	node:AddInput("glyph", glyph)
+	node:AddOutput("dst", out)
+
+	if not node:RunSession(req) then
+		print("StageOS Cursor: the GPU kernel failed to render.")
+		OutImage:Set(req, nil)
+		return
+	end
+
+	OutImage:Set(req, out)
+end
