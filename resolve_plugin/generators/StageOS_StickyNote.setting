@@ -22,7 +22,7 @@
           SourceOp = "Transform1",
           Source = "Size",
           Name = "Scale",
-          Default = { 0.62, 0.62 },
+          Default = 0.62,
         },
       },
       Outputs = {
@@ -42,7 +42,7 @@
             Font = Input { Value = "DejaVu Sans" },
             Style = Input { Value = "Book" },
             Size = Input { Value = 0.048 },
-            Center = { 0.035416666666666666, 0.056666666666666664 },
+            Center = Input { Value = { 0.035416666666666666, 0.056666666666666664 } },
             HorizontalJustificationNew = Input { Value = 0 },
             VerticalJustificationNew = Input { Value = 2 },
             Red1 = Input { Value = 0.12549019607843137 },
@@ -78,7 +78,7 @@
             Font = Input { Value = "DejaVu Sans" },
             Style = Input { Value = "Book" },
             Size = Input { Value = 0.036 },
-            Center = { 0.025, 0.03 },
+            Center = Input { Value = { 0.025, 0.03 } },
             HorizontalJustificationNew = Input { Value = 0 },
             VerticalJustificationNew = Input { Value = 2 },
             Red1 = Input { Value = 0.12549019607843137 },
@@ -89,7 +89,10 @@
           ViewInfo = OperatorInfo { Pos = { 700, 40 } },
         },
         MergeTitle = Merge { Inputs = { Background = Input { SourceOp = "WindowFrame1", Source = "Output" }, Foreground = Input { SourceOp = "TextTitle", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 700, 160 } } },
-        Transform1 = Transform { Inputs = { Center = { 0.5, 0.5 }, Size = { 0.62, 0.62 }, Pivot = { 0.5, 0.5 }, Input = Input { SourceOp = "MergeTitle", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 820, 40 } } },
+        Transform1 = Transform {
+          Inputs = { Center = Input { Value = { 0.5, 0.5 } }, Size = Input { Value = 0.62 }, Pivot = Input { Value = { 0.5, 0.5 } }, Input = Input { SourceOp = "MergeTitle", Source = "Output" } },
+          ViewInfo = OperatorInfo { Pos = { 820, 40 } },
+        },
       },
     }
   },

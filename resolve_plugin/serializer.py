@@ -302,18 +302,9 @@ def _path_of(raw: str | Path) -> Path:
 
 
 def _resolve_scene_path(compiled: CompiledScene, raw: str | Path) -> Path:
-    """Resolve an authored path against the compiled scene's absolute assets."""
+    """Use the canonical path established by compile_scene."""
 
-    path = Path(str(raw))
-    if path.is_absolute():
-        return Path(os.path.abspath(str(path)))
-    relative = Path(os.path.normpath(str(raw)))
-    for candidate in compiled.asset_paths:
-        if len(candidate.parts) >= len(relative.parts) and tuple(
-            candidate.parts[-len(relative.parts) :]
-        ) == tuple(relative.parts):
-            return candidate
-    return _path_of(path)
+    return _path_of(raw)
 
 
 def _binding_kind(path: Path) -> str:
@@ -431,6 +422,7 @@ class _Builder:
         media_ids: Mapping[Path, str],
         frame_offset: int,
         bindings: tuple[Binding, ...],
+        media_frames: Mapping[Path, int],
     ) -> None:
         self.compiled = compiled
         self.scene = compiled.scene
@@ -445,6 +437,7 @@ class _Builder:
         self.fps_fraction = compiled.fps
         self.bindings = bindings
         self.binding_by_path = {binding.path: binding for binding in bindings}
+        self.media_frames = {_path_of(key): value for key, value in media_frames.items()}
         self.media_ids = {
             str(_path_of(key)): value for key, value in dict(media_ids or {}).items()
         }
@@ -456,7 +449,7 @@ class _Builder:
     # -- primitives -------------------------------------------------------
 
     def path(self, raw: str | Path) -> Path:
-        return _resolve_scene_path(self.compiled, raw)
+        return _path_of(raw)
 
     def _fresh(self, base: str) -> str:
         cleaned = _safe_id(base)
@@ -531,6 +524,7 @@ class _Builder:
         blend: object | None = None,
         *,
         operator: str = "Over",
+        mask: str | None = None,
     ) -> str:
         inputs: list[tuple[object, object]] = [
             ("Background", _src(background)),
@@ -539,6 +533,8 @@ class _Builder:
         ]
         if blend is not None:
             inputs.append(("Blend", _as_input(blend)))
+        if mask is not None:
+            inputs.append(("EffectMask", _src(mask, "Mask")))
         return self.add(base, _Ctor("Merge", (("Inputs", _table(*inputs)),)), column)
 
     def text(
@@ -684,8 +680,8 @@ class _Builder:
                 "Wallpaper", 0, path, 0, None, wallpaper.get("type") == "video"
             )
             if wallpaper_node is None:
-                wallpaper_node = self.background(
-                    "WallpaperMissing", 0, _colour("#202833")
+                wallpaper_node = self._placeholder(
+                    "Wallpaper", 0, path, _pair(0.04, 0.93)
                 )
 
         inputs: list[tuple[object, object]] = [
@@ -697,7 +693,7 @@ class _Builder:
             ("WallpaperBlue", _inp(wallpaper_rgba[2])),
             ("WallpaperAlpha", _inp(wallpaper_rgba[3])),
             ("DockEnabled", _inp(1 if self.desktop.get("dock_enabled", False) else 0)),
-            ("IconCount", _inp(0 if folders else 8)),
+            ("IconCount", _inp(0)),
         ]
         if wallpaper_node is not None:
             inputs.append(("Input", _src(wallpaper_node)))
@@ -749,18 +745,25 @@ class _Builder:
         in_frame: int,
         out_frame: int | None,
         loop: bool,
-        source_size: tuple[int, int] | None = None,
+        start_frame: int = 0,
     ) -> str | None:
         media_id = self.media_ids.get(str(path))
         if media_id is None:
             return None
         kind = _binding_kind(path)
+        source_length = self.media_frames.get(path)
+        if source_length is not None:
+            if not 0 <= in_frame < source_length or (
+                out_frame is not None and out_frame > source_length
+            ):
+                raise ValueError(f"Media trim exceeds source duration for {path}")
+            out_frame = out_frame if out_frame is not None else source_length
         inputs: list[tuple[object, object]] = [
             ("MediaSource", _inp(_fu("MediaPool"))),
             ("MediaID", _inp(media_id)),
             ("Layer", _inp(0)),
             ("GlobalIn", _inp(self.frame_offset)),
-            ("GlobalOut", _inp(self.frame_offset + self.duration - 1)),
+            ("GlobalOut", _inp(self.frame_offset + (source_length or self.duration) - 1)),
         ]
         custom = _table(
             ("MediaProps", _table(("MEDIA_ID", media_id), ("MEDIA_PATH", str(path))))
@@ -773,15 +776,14 @@ class _Builder:
         if kind != "video":
             return node
 
-        local_frames = list(range(self.duration))
-        if loop and out_frame is not None and out_frame > in_frame:
-            length = out_frame - in_frame
-            times = [in_frame + (local % length) for local in local_frames]
-            times = [min(value, out_frame - 1) for value in times]
+        local_frames = [max(0, frame - start_frame) for frame in range(self.duration)]
+        if loop and out_frame is not None:
+            times = [in_frame + local % (out_frame - in_frame) for local in local_frames]
         elif out_frame is not None:
             times = [min(in_frame + local, out_frame - 1) for local in local_frames]
         else:
             times = [in_frame + local for local in local_frames]
+        times = [frame + self.frame_offset for frame in times]
 
         source_time = self.discrete("SourceTime", times, column)
         stretch_inputs: list[tuple[object, object]] = [
@@ -837,14 +839,14 @@ class _Builder:
         in_frame: int,
         out_frame: int | None,
         loop: bool,
-        source_size: tuple[int, int] | None = None,
+        start_frame: int = 0,
     ) -> str:
         base = self.background(prefix + "Base", column, (0.0, 0.0, 0.0, 0.0))
         tool = self.tools.pop(base)
         inputs = list(tool.items[0][1].items)  # type: ignore[union-attr]
         inputs.append(("EffectMask", _src(body_mask, "Mask")))
         self.tools[base] = _Ctor("Background", (("Inputs", _table(*inputs)),))
-        media = self._media_node(prefix, column, path, in_frame, out_frame, loop, source_size)
+        media = self._media_node(prefix, column, path, in_frame, out_frame, loop, start_frame)
         if media is None:
             return self.merge(
                 prefix + "Missing", column, base, self._placeholder(prefix, column, path, body_centre)
@@ -877,15 +879,14 @@ class _Builder:
                             ("Input", _src(resize)),
                             ("Center", _as_input(body_centre)),
                             ("Size", _as_input(body_size)),
-                            ("Pivot", _pair(0.5, 0.5)),
-                            ("EffectMask", _src(body_mask, "Mask")),
+                            ("Pivot", _inp(_pair(0.5, 0.5))),
                         ),
                     ),
                 ),
             ),
             column,
         )
-        return self.merge(prefix + "MediaMerge", column, base, transform)
+        return self.merge(prefix + "MediaMerge", column, base, transform, mask=body_mask)
 
     # -- windows ----------------------------------------------------------
 
@@ -903,7 +904,7 @@ class _Builder:
             (rect.width / self.width, rect.height / self.height) for rect in body_rects
         ]
         body_centre = self.point(prefix + "BodyCentre", body_centre_values, 2)
-        body_size = self.point(prefix + "BodySize", body_size_values, 2)
+        body_size = self.num(prefix + "MediaScale", [max(pair) for pair in body_size_values], 2) if spec["type"] in ("media", "recording") else None
         width_input = self.num(prefix + "BodyWidth", [value[0] for value in body_size_values], 2)
         height_input = self.num(prefix + "BodyHeight", [value[1] for value in body_size_values], 2)
         body_mask = self.rectangle_mask(
@@ -912,7 +913,6 @@ class _Builder:
 
         content = self._build_content(spec, states, prefix, body_centre, body_size, body_mask)
         content = self._apply_filters(spec, states, prefix, content, body_mask)
-        content = self._apply_depth(content, window_id, prefix)
 
         rect_x = self.num(prefix + "X", [state.rect.x for state in states], 5)
         rect_y = self.num(prefix + "Y", [state.rect.y for state in states], 5)
@@ -939,7 +939,8 @@ class _Builder:
             _Ctor("Fuse.StageOSWindowFrame", (("Inputs", _table(*frame_inputs)),)),
             5,
         )
-        return self._title(spec, states, prefix, framed, body_rects)
+        titled = self._title(spec, states, prefix, framed, body_rects)
+        return self._apply_depth(titled, window_id, prefix)
 
     def _title(
         self,
@@ -956,7 +957,8 @@ class _Builder:
         anchors = []
         for rect in (state.rect for state in states):
             offset = 16.0 if style in ("bar", "webcam") else 14.0
-            anchors.append(_px_point(self.width, self.height, rect.x + 20.0, rect.y + offset))
+            left = 66.0 if style in ("bar", "overlay") else 20.0
+            anchors.append(_px_point(self.width, self.height, rect.x + left, rect.y + offset))
         anchor = self.point(prefix + "TitleAnchor", anchors, 6)
         label = self.text(
             prefix + "Title",
@@ -1018,9 +1020,10 @@ class _Builder:
                 int(payload.get("in_frame", 0)),
                 payload.get("out_frame"),
                 bool(payload.get("loop", False)),
+                spec["start_frame"],
             )
             if spec["style"] == "webcam":
-                branch = self._recording_overlay(states, prefix, branch, body_centre)
+                branch = self._recording_overlay(states, prefix, branch, spec["start_frame"])
             return branch
         if kind == "recording":
             payload = spec["payload"]
@@ -1035,14 +1038,11 @@ class _Builder:
                 int(payload.get("in_frame", 0)),
                 payload.get("out_frame"),
                 False,
-                (
-                    int(payload["source_width"]),
-                    int(payload["source_height"]),
-                )
-                if payload.get("source_width")
-                else None,
+                spec["start_frame"],
             )
-            return self._recording_overlay(states, prefix, branch, body_centre)
+            if spec["style"] == "webcam":
+                branch = self._recording_overlay(states, prefix, branch, spec["start_frame"])
+            return branch
         if kind == "note":
             return self._note(spec, states, prefix, body_centre, body_size, body_mask)
         if kind == "code":
@@ -1326,8 +1326,8 @@ class _Builder:
                         _table(
                             ("Input", _src(code_root)),
                             ("Center", _as_input(scroll_centre)),
-                            ("Size", _pair(1.0, 1.0)),
-                            ("Pivot", _pair(0.5, 0.5)),
+                            ("Size", _inp(1.0)),
+                            ("Pivot", _inp(_pair(0.5, 0.5))),
                         ),
                     ),
                 ),
@@ -1343,17 +1343,16 @@ class _Builder:
                         "Inputs",
                         _table(
                             ("Input", _src(scrolled)),
-                            ("Center", _pair(0.5, 0.5)),
-                            ("Size", _pair(1.0, 1.0)),
-                            ("Pivot", _pair(0.5, 0.5)),
-                            ("EffectMask", _src(body_mask, "Mask")),
+                            ("Center", _inp(_pair(0.5, 0.5))),
+                            ("Size", _inp(1.0)),
+                            ("Pivot", _inp(_pair(0.5, 0.5))),
                         ),
                     ),
                 ),
             ),
             4,
         )
-        return self.merge(prefix + "CodeContent", 4, background, final)
+        return self.merge(prefix + "CodeContent", 4, background, final, mask=body_mask)
 
     def _chat(
         self,
@@ -1501,16 +1500,15 @@ class _Builder:
                         _table(
                             ("Input", _src(content_root)),
                             ("Center", _as_input(scroll)),
-                            ("Size", _pair(1.0, 1.0)),
-                            ("Pivot", _pair(0.5, 0.5)),
-                            ("EffectMask", _src(body_mask, "Mask")),
+                            ("Size", _inp(1.0)),
+                            ("Pivot", _inp(_pair(0.5, 0.5))),
                         ),
                     ),
                 ),
             ),
             4,
         )
-        return self.merge(prefix + "ChatContent", 4, root, clipped)
+        return self.merge(prefix + "ChatContent", 4, root, clipped, mask=body_mask)
 
     def _voice(
         self,
@@ -1606,16 +1604,15 @@ class _Builder:
                                                 )
                                             ),
                                         ),
-                                        ("Size", _pair(tile_w / self.width, tile_h / self.height)),
-                                        ("Pivot", _pair(0.5, 0.5)),
-                                        ("EffectMask", _src(tile_mask, "Mask")),
+                                        ("Size", _inp(max(tile_w / self.width, tile_h / self.height))),
+                                        ("Pivot", _inp(_pair(0.5, 0.5))),
                                     ),
                                 ),
                             ),
                         ),
                         3,
                     )
-                    tile = self.merge("CallAvatar", 3, tile, avatar_transform)
+                    tile = self.merge("CallAvatar", 3, tile, avatar_transform, mask=tile_mask)
 
             name = self.text(
                 "CallName",
@@ -1685,12 +1682,12 @@ class _Builder:
         states: Sequence[WindowState],
         prefix: str,
         branch: str,
-        body_centre: object,
+        start_frame: int,
     ) -> str:
         # Deterministic stepped per-second clock anchored at the window start.
         # One Text+ per distinct second keeps the value editable while the
         # discrete visibility track provides the stepped REC clock.
-        seconds = [int(local / float(self.fps_fraction)) for local in range(len(self.frames))]
+        seconds = [int(max(0, local - start_frame) / self.fps_fraction) for local in range(len(self.frames))]
         anchors = []
         for state in states:
             rect = _body_rect(state.rect, "bar")
@@ -1954,12 +1951,6 @@ class _Builder:
         sizes = []
         for frame in self.frames:
             zoom = float(frame.camera.zoom)
-            centre = _px_point(
-                self.width,
-                self.height,
-                frame.camera.center.x,
-                frame.camera.center.y,
-            )
             # Contract convention: camera centre in top-left pixels.
             centres.append(
                 (
@@ -1967,10 +1958,9 @@ class _Builder:
                     0.5 + zoom * (frame.camera.center.y / float(self.height) - 0.5),
                 )
             )
-            del centre
-            sizes.append((zoom, zoom))
+            sizes.append(zoom)
         centre_input = self.point("CameraCentre", centres, 10)
-        size_input = self.point("CameraSize", sizes, 10)
+        size_input = self.num("CameraSize", sizes, 10)
         return self.add(
             "Camera",
             _Ctor(
@@ -1982,7 +1972,7 @@ class _Builder:
                             ("Input", _src(root)),
                             ("Center", _as_input(centre_input)),
                             ("Size", _as_input(size_input)),
-                            ("Pivot", _pair(0.5, 0.5)),
+                            ("Pivot", _inp(_pair(0.5, 0.5))),
                         ),
                     ),
                 ),
@@ -2256,13 +2246,14 @@ def compile_fusion(
     *,
     media_ids: Mapping[Path, str] | None = None,
     frame_offset: int = 0,
+    media_frames: Mapping[Path, int] | None = None,
 ) -> FusionGraph:
     if not isinstance(frame_offset, int) or isinstance(frame_offset, bool):
         raise TypeError("frame_offset must be an integer")
     if not compiled.frames:
         raise ValueError("compiled scene has no frames")
     bindings = _collect_bindings(compiled)
-    builder = _Builder(compiled, media_ids or {}, frame_offset, bindings)
+    builder = _Builder(compiled, media_ids or {}, frame_offset, bindings, media_frames or {})
     settings, comp = builder.build()
     return FusionGraph(settings=settings, comp=comp, media=bindings)
 
@@ -2287,8 +2278,9 @@ def write_fusion(
     *,
     media_ids: Mapping[Path, str] | None = None,
     frame_offset: int = 0,
+    media_frames: Mapping[Path, int] | None = None,
 ) -> tuple[Path, Path]:
-    graph = compile_fusion(compiled, media_ids=media_ids, frame_offset=frame_offset)
+    graph = compile_fusion(compiled, media_ids=media_ids, frame_offset=frame_offset, media_frames=media_frames)
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
     setting_path = target / "scene.setting"
@@ -2314,9 +2306,9 @@ def _macro_transform(center: tuple[float, float], size: tuple[float, float]) -> 
             (
                 "Inputs",
                 _table(
-                    ("Center", _pair(*center)),
-                    ("Size", _pair(*size)),
-                    ("Pivot", _pair(0.5, 0.5)),
+                    ("Center", _inp(_pair(*center))),
+                    ("Size", _inp(size[0])),
+                    ("Pivot", _inp(_pair(0.5, 0.5))),
                 ),
             ),
             ("ViewInfo", _Ctor("OperatorInfo", (("Pos", _table((1, 820), (2, 40))),))),
@@ -2342,7 +2334,7 @@ def _macro_text(
         ("Font", _inp(font)),
         ("Style", _inp("Book")),
         ("Size", _inp(size)),
-        ("Center", _pair(*center)),
+        ("Center", _inp(_pair(*center))),
         ("HorizontalJustificationNew", _inp(0)),
         ("VerticalJustificationNew", _inp(2)),
         ("Red1", _inp(colour[0])),
@@ -2532,7 +2524,7 @@ def _macro_document(kind: str, tool_name: str) -> str:
         index += 1
     for label, default in (
         ("Position", _pair(*centre)),
-        ("Scale", _pair(*size)),
+        ("Scale", size[0]),
     ):
         source = "Center" if label == "Position" else "Size"
         lines.append("        Input%d = InstanceInput {" % index)

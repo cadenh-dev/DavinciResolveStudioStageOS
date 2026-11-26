@@ -395,32 +395,33 @@ def _resolve_asset(raw: str | Path, asset_root: str | Path) -> Path:
     return Path(os.path.abspath(path))
 
 
-def _iter_asset_paths(scene: dict) -> Iterable[str]:
+def _asset_fields(scene: dict) -> Iterable[tuple[dict, str]]:
     wallpaper = scene["desktop"].get("wallpaper", {})
     if wallpaper.get("type") in ("image", "video"):
-        yield wallpaper["path"]
+        yield wallpaper, "path"
     for window in scene["windows"]:
         payload = window.get("payload") or {}
         kind = window["type"]
         if kind == "media":
-            yield payload["path"]
+            yield payload, "path"
         elif kind == "voice_call":
             for participant in payload.get("participants", []):
                 if participant.get("avatar_path"):
-                    yield participant["avatar_path"]
+                    yield participant, "avatar_path"
                 if participant.get("audio_path"):
-                    yield participant["audio_path"]
+                    yield participant, "audio_path"
         elif kind == "recording":
-            yield payload["video_path"]
-            yield payload["log_path"]
+            yield payload, "video_path"
+            yield payload, "log_path"
 
 
 def _resolve_assets(scene: dict, asset_root: str | Path) -> tuple[Path, ...]:
     resolved: dict[str, Path] = {}
-    for raw in _iter_asset_paths(scene):
-        path = _resolve_asset(raw, asset_root)
+    for entry, key in _asset_fields(scene):
+        path = _resolve_asset(entry[key], asset_root)
         if not path.is_file():
             raise SceneError(f"Asset not found: {path}")
+        entry[key] = str(path)
         resolved[str(path)] = path
     return tuple(resolved[key] for key in sorted(resolved))
 

@@ -209,3 +209,35 @@ def test_macros_and_generators_parse_and_share_presets():
         assert "Transform" in text
         if _lua_available():
             _parse_setting(macro)
+
+
+def test_asset_identity_and_video_clock_use_window_start(tmp_path):
+    sample = load_scene(ROOT / "examples" / "code-walkthrough.json")
+    sample["windows"] = []
+    sample["cursor_actions"] = []
+    sample["camera"] = []
+    sample["duration_frames"] = 18
+    video = tmp_path / "same.mov"
+    nested = tmp_path / "nested" / "same.mov"
+    nested.parent.mkdir()
+    for path in (video, nested):
+        path.touch()
+    for index, path in enumerate(("same.mov", "nested/same.mov")):
+        sample["windows"].append({
+            "id": f"media{index}",
+            "type": "media",
+            "style": "plain",
+            "rect": {"x": 10, "y": 10, "width": 320, "height": 180},
+            "start_frame": 10,
+            "payload": {"path": path, "in_frame": 1, "loop": True},
+        })
+    compiled = compile_scene(sample, asset_root=tmp_path)
+    graph = compile_fusion(
+        compiled, media_ids={video: "a", nested: "b"}, media_frames={video: 4, nested: 4}
+    )
+    assert {binding.path for binding in graph.media} == {video, nested}
+    assert 'MediaID = Input { Value = "a" }' in graph.comp
+    assert 'MediaID = Input { Value = "b" }' in graph.comp
+    assert "[11] = { 2," in graph.comp
+    assert "[13] = { 1," in graph.comp
+    assert "TimeSpeed {" not in graph.comp
