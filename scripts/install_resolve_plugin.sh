@@ -18,7 +18,7 @@ Options:
 The default mode links every installed file to this checkout.  Copy mode
 creates a self-contained runtime under Fusion/StageOS/runtime and needs no
 access to the original checkout afterwards.  External Python dependencies
-(mcp, jsonschema, Pygments) must be available on Resolve's embedded Python
+(jsonschema, Pygments) must be available on Resolve's embedded Python
 sys.path; the installer never installs packages or restarts Resolve.
 EOF
 }

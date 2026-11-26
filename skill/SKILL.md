@@ -158,7 +158,7 @@ Use the documented JSON v1 adapter and fail clearly on unknown containers.
 - Resolve's Local scripting must be enabled in
   Preferences > System > General > External scripting using > Local.
 - The MCP server requires Python 3.10–3.12. Resolve's embedded Python must see
-  `mcp`, `jsonschema`, and `Pygments` on its `sys.path` for in-app scripts.
+  `jsonschema` and `Pygments` on its `sys.path` for in-app scripts.
 - The Resolve container or machine must see the same filesystem paths as the
   MCP server. Paths that exist only in a container are not visible to Resolve
   until mounted equivalently.

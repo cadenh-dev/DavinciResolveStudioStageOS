@@ -21,10 +21,10 @@ class FusionGraph:
 
 def lua_value(value: object) -> str: ...
 def compile_fusion(compiled: CompiledScene, *, media_ids: Mapping[Path, str] | None = None,
-                   frame_offset: int = 0) -> FusionGraph: ...
+                   frame_offset: int = 0, media_frames: Mapping[Path, int] | None = None) -> FusionGraph: ...
 def write_fusion(compiled: CompiledScene, directory: str | Path, *,
                  media_ids: Mapping[Path, str] | None = None,
-                 frame_offset: int = 0) -> tuple[Path, Path]: ...
+                 frame_offset: int = 0, media_frames: Mapping[Path, int] | None = None) -> tuple[Path, Path]: ...
 
 # resolve_plugin/scripts/stageos_builder.py
 class ResolveBuildError(RuntimeError): ...
@@ -50,7 +50,7 @@ The four editable window macros and four Edit Page generators use native Text+, 
 
 ## Timeline placement
 
-Validate and prepare the scene before writes. If inserting at playhead, address the active timeline at the exact timecode including drop-frame and timeline start, verify matching dimensions/rate, and append onto dedicated video and audio tracks. Otherwise create a uniquely named timeline matching the scene and start at its first frame. Resolve's zero-argument InsertFusionCompositionIntoTimeline lacks public duration control. Use an exact-length inert ProRes MOV media carrier at the scene rate and dimensions with a native Fusion composition attached by ImportFusionComp. The carrier supplies only exact edit placement. Use a dedicated StageOS_Assets media bin, bind imported sources to MediaIn, and put the mixed WAV stem on a dedicated StageOS SFX Fairlight track. Verify both returned item ranges, inspect the attached comp, save the project on success, and roll back items and tracks or timeline created by a failed build. Restore selected bin. Result keys include timeline_name, start_frame, duration_frames, comp_path, setting_path, sfx_count, video_track, and audio_track.
+Validate and prepare the scene before writes. If inserting at playhead, address the active timeline at the exact timecode including drop-frame and timeline start, verify matching dimensions/rate, and append onto dedicated video and audio tracks. Otherwise create a uniquely named timeline matching the scene and start at its first frame. Resolve's zero-argument InsertFusionCompositionIntoTimeline lacks public duration control. Use an exact-length inert ProRes MOV media carrier at the scene rate and dimensions with a native Fusion composition attached by ImportFusionComp. The carrier supplies only exact edit placement. Use a dedicated StageOS_Assets media bin, bind imported sources and their durations to MediaIn, and put the mixed WAV stem on a dedicated StageOS SFX Fairlight track. Verify both returned item ranges, inspect the attached comp, save the project on success, and roll back items and tracks or timeline created by a failed build. Restore selected bin. Result keys include timeline_name, start_frame, duration_frames, comp_path, setting_path, sfx_count, video_track, and audio_track.
 
 Utility main() uses Fusion UIManager, an injected Resolve/Fusion/bmd handle when available, and a picker/status. External connect_resolve() imports DaVinciResolveScript via normal module search, RESOLVE_SCRIPT_API, or canonical Linux Modules paths.
 

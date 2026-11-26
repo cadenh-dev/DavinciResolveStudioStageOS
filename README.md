@@ -93,6 +93,8 @@ The package installs a synchronous stdio server named `stageos-resolve-mcp`. Reg
 }
 ```
 
+Install [the companion skill](skill/SKILL.md) in a folder named `stageos-resolve-mcp` under your agent’s skills directory.
+
 All seven tools share one locked draft. A failed call leaves the previous committed draft intact. Relative media, audio, and log paths resolve from `STAGEOS_ASSET_ROOT`.
 
 ## Tests

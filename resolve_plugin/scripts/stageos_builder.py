@@ -747,10 +747,11 @@ def _create_timeline(
     if not callable(setter):
         raise ResolveBuildError("set timeline settings failed: no SetSettings()")
     decimal = _decimal_rate(rate)
+    _select_timeline(project, timeline, "select new timeline for settings")
+    if _call("enable custom timeline settings", setter, {"useCustomSettings": "1"}) is False:
+        raise ResolveBuildError("enable custom timeline settings failed (observed False)")
     settings = {
-        "useCustomSettings": "1",
         "timelineFrameRate": decimal,
-        "timelinePlaybackFrameRate": decimal,
         "timelineResolutionWidth": str(width),
         "timelineResolutionHeight": str(height),
     }
@@ -760,7 +761,6 @@ def _create_timeline(
     actual = _settings_mapping(timeline)
     checks = {
         "timelineFrameRate": rate,
-        "timelinePlaybackFrameRate": rate,
         "timelineResolutionWidth": width,
         "timelineResolutionHeight": height,
     }
@@ -771,7 +771,7 @@ def _create_timeline(
         )
     for key, expected in checks.items():
         raw = _timeline_setting(timeline, key, actual)
-        if key.startswith("timelineFrame") or key == "timelinePlaybackFrameRate":
+        if key == "timelineFrameRate":
             observed = _normalize_rate(raw)
             if observed != expected:
                 raise ResolveBuildError(
@@ -903,10 +903,10 @@ def _ensure_assets_bin(media_pool: Any) -> tuple[Any, bool]:
     existing = _find_folder(media_pool, "StageOS_Assets")
     if existing is not None:
         return existing, False
-    creator = getattr(root, "AddSubFolder", None)
+    creator = getattr(media_pool, "AddSubFolder", None)
     if not callable(creator):
         raise ResolveBuildError("create StageOS_Assets bin failed: no AddSubFolder()")
-    folder = _call("create StageOS_Assets bin", creator, "StageOS_Assets")
+    folder = _call("create StageOS_Assets bin", creator, root, "StageOS_Assets")
     if folder is None:
         raise ResolveBuildError(f"create StageOS_Assets bin failed (observed {folder!r})")
     name = _folder_name(folder)
@@ -1044,7 +1044,7 @@ def _delete_media_pool_items(media_pool: Any, items: Sequence[Any], errors: list
         errors.append("media pool exposes no DeleteClips()")
         return
     try:
-        result = deleter(list(items), False)
+        result = deleter(list(items))
         if result is False:
             errors.append("DeleteClips returned False for imported media")
     except Exception as exc:
@@ -1064,7 +1064,7 @@ def _delete_timeline(media_pool: Any, timeline: Any, errors: list[str]) -> None:
         errors.append(f"delete timeline failed: {exc}")
 
 
-def _delete_created_bin(root: Any, media_pool: Any, folder: Any, errors: list[str]) -> None:
+def _delete_created_bin(media_pool: Any, folder: Any, errors: list[str]) -> None:
     try:
         clips = folder.GetClipList()
     except Exception as exc:
@@ -1072,16 +1072,6 @@ def _delete_created_bin(root: Any, media_pool: Any, folder: Any, errors: list[st
         return
     if clips:
         return
-    deleter = getattr(root, "DeleteSubFolder", None)
-    if callable(deleter):
-        try:
-            result = deleter(folder)
-            if result is False:
-                errors.append("DeleteSubFolder returned False")
-            return
-        except Exception as exc:
-            errors.append(f"delete created bin failed: {exc}")
-            return
     deleter = getattr(media_pool, "DeleteFolders", None)
     if callable(deleter):
         try:
@@ -1107,11 +1097,6 @@ def _rollback(
     created_bin: Any,
 ) -> list[str]:
     errors: list[str] = []
-    if previous_timeline is not None:
-        try:
-            _select_timeline(project, previous_timeline, "restore previous timeline")
-        except Exception as exc:
-            errors.append(f"restore previous timeline failed: {exc}")
     if new_timeline is not None:
         _delete_timeline(media_pool, new_timeline, errors)
     else:
@@ -1137,9 +1122,14 @@ def _rollback(
                     errors.append(f"DeleteTrack returned False for {track_type} {index}")
             except Exception as exc:
                 errors.append(f"delete {track_type} track failed: {exc}")
+    if previous_timeline is not None:
+        try:
+            _select_timeline(project, previous_timeline, "restore previous timeline")
+        except Exception as exc:
+            errors.append(f"restore previous timeline failed: {exc}")
     _delete_media_pool_items(media_pool, imported, errors)
     if created_bin is not None:
-        _delete_created_bin(root, media_pool, created_bin, errors)
+        _delete_created_bin(media_pool, created_bin, errors)
     return errors
 
 
@@ -1225,6 +1215,9 @@ def _build_locked(
     base_name: str,
 ) -> dict:
     manager, project, media_pool = _project_and_resolve(resolve)
+    get_page = getattr(resolve, "GetCurrentPage", None)
+    open_page = getattr(resolve, "OpenPage", None)
+    original_page = get_page() if callable(get_page) and callable(open_page) else None
     previous_timeline = _current_timeline(project)
     if insert_at_playhead and previous_timeline is None:
         raise ResolveBuildError(
@@ -1308,12 +1301,15 @@ def _build_locked(
     setting_path = build_dir / "scene.setting"
 
     try:
+        if callable(open_page) and original_page != "edit":
+            opened = _call("open Edit page for timeline placement", open_page, "edit")
+            if not opened:
+                raise ResolveBuildError(f"open Edit page for timeline placement failed (observed {opened!r})")
         if not insert_at_playhead:
             actual_name = _unique_timeline_name(project, base_name)
             new_timeline = _create_timeline(
                 project, media_pool, actual_name, rate, width, height, created=created_timelines
             )
-            _select_timeline(project, new_timeline, "select new timeline")
             target_timeline = new_timeline
             start_frame = _timeline_start(new_timeline)
 
@@ -1372,18 +1368,11 @@ def _build_locked(
                 frames = _probe_source_frames(path)
             if frames is None:
                 raise ResolveBuildError(f"resolve media duration failed for {path}")
-            if frames is not None:
-                if binding.in_frame < 0 or binding.in_frame >= frames:
-                    raise ResolveBuildError(
-                        f"media trim exceeds source duration for {path} "
-                        f"(observed in_frame {binding.in_frame}, frames {frames})"
-                    )
-                if binding.out_frame is not None and binding.out_frame > frames:
-                    raise ResolveBuildError(
-                        f"media trim exceeds source duration for {path} "
-                        f"(observed out_frame {binding.out_frame}, frames {frames})"
-                    )
-                media_frames[path] = int(frames)
+            if not 0 <= binding.in_frame < frames or (
+                binding.out_frame is not None and binding.out_frame > frames
+            ):
+                raise ResolveBuildError(f"media trim exceeds {frames} source frames for {path}")
+            media_frames[path] = frames
 
         try:
             setting_path, comp_path = write_fusion(
@@ -1426,8 +1415,6 @@ def _build_locked(
             )
         if not _item_in_track(target_timeline, "video", video_index, carrier_item):
             raise ResolveBuildError("append carrier failed: item is not on the StageOS video track")
-        _verify_fusion_comp(carrier_item, comp_path)
-
         if stem_path is not None:
             audio_clip = clips_by_path[_path_text(stem_path)]
             audio_entry: dict[str, object] = {
@@ -1444,7 +1431,11 @@ def _build_locked(
                     raise
                 bounded = dict(audio_entry)
                 bounded["startFrame"] = 0
-                bounded["endFrame"] = _clip_frame_count(audio_clip) or duration
+                source_frames = _clip_frame_count(audio_clip)
+                if source_frames is None:
+                    source_rate = _normalize_rate(audio_clip.GetClipProperty("FPS"))
+                    source_frames = float(Fraction(duration) * source_rate / rate)
+                bounded["endFrame"] = source_frames
                 audio_item = _append_one(
                     media_pool, bounded, "append SFX stem (bounded)"
                 )
@@ -1465,6 +1456,7 @@ def _build_locked(
                     "append SFX stem failed: item is not on the SFX track"
                 )
 
+        _verify_fusion_comp(carrier_item, comp_path)
         saver = getattr(manager, "SaveProject", None)
         if not callable(saver):
             raise ResolveBuildError("save project failed: no SaveProject()")
@@ -1518,6 +1510,11 @@ def _build_locked(
         if original_folder is not None and callable(setter):
             try:
                 setter(original_folder)
+            except Exception:
+                pass
+        if original_page and original_page != "edit":
+            try:
+                open_page(original_page)
             except Exception:
                 pass
 

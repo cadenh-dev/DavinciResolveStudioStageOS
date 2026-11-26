@@ -239,6 +239,9 @@ class FakeMediaPool:
     def AppendToTimeline(self, entries: list[dict]):
         return self.project.current.append(entries)
 
+    def AddSubFolder(self, parent, name):
+        return parent.AddSubFolder(name)
+
     def ImportMedia(self, paths):
         self.import_calls.append(list(paths))
         created = []
@@ -264,7 +267,7 @@ class FakeMediaPool:
                 self.project.current = None
         return True
 
-    def DeleteClips(self, clips, ripple: bool = False):
+    def DeleteClips(self, clips):
         self.deleted_media.extend(clips)
         for folder in self._folders(self.root):
             folder.clips[:] = [clip for clip in folder.clips if clip not in clips]
@@ -436,7 +439,7 @@ def test_new_timeline_unique_name_exact_append_and_media_ids(tmp_path, monkeypat
     assert Path(result["comp_path"]).read_text(encoding="utf-8").startswith("Composition")
 
     timeline = _find_timeline(project, "My Scene (2)")
-    assert timeline.settings_calls[0]["timelineFrameRate"] == "30"
+    assert timeline.settings_calls[1]["timelineFrameRate"] == "30"
     entry = _carrier_entry(timeline)
     assert set(entry) == {
         "mediaPoolItem",

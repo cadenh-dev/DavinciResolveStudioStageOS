@@ -502,7 +502,7 @@ class _Builder:
             ("OutputSize", _inp(_fu("Custom"))),
             ("MaskWidth", _inp(self.width)),
             ("MaskHeight", _inp(self.height)),
-            ("PixelAspect", _table((1, 1), (2, 1))),
+            ("PixelAspect", _inp(_pair(1, 1))),
             ("UseFrameFormatSettings", _inp(1)),
             ("ClippingMode", _inp(_fu("None"))),
             ("Center", _as_input(centre)),
@@ -1075,6 +1075,9 @@ class _Builder:
         payload = spec["payload"]
         plate_colour = _hex_or("#FFF4B8", payload.get("color"))
         root = self._body_background(prefix, body_mask, plate_colour)
+        red, green, blue, _ = _colour(plate_colour)
+        lightness = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        ink = "#202833" if lightness >= 0.55 else "#E6EBF3"
         texts = [state.text for state in states]
         runs = _prefix_runs(texts)
         cache: dict[str, list[str]] = {}
@@ -1105,7 +1108,7 @@ class _Builder:
                 text="\n".join(lines),
                 anchor=anchor,
                 size_px=28.0,
-                colour=self.palette.text,
+                colour=ink,
                 write_on=write_on,
                 mask=body_mask,
             )
@@ -1365,23 +1368,19 @@ class _Builder:
     ) -> str:
         payload = spec["payload"]
         messages = payload.get("messages", [])
-        base_rect = Rect(
-            float(spec["rect"]["x"]),
-            float(spec["rect"]["y"]),
-            float(spec["rect"]["width"]),
-            float(spec["rect"]["height"]),
-        )
-        body_height = max(1.0, base_rect.height - 32.0)
-        bubble_width = max(160.0, base_rect.width - 80.0) * 0.72
+        base_rect = _body_rect(Rect(**spec["rect"]), spec["style"])
+        bubble_width = max(1.0, base_rect.width - 48.0) * 0.72
         wrap_chars = max(12, int(bubble_width / 9.0))
         root = self._body_background(prefix, body_mask, self.palette.body)
-        content_root: str | None = None
+        empty = self.background(prefix + "Messages", 3, (0.0, 0.0, 0.0, 0.0))
+        content_root = empty
         cursor_y = 18.0
         heights: list[float] = []
         for index, message in enumerate(messages):
             role = message["role"]
             wrapped = textwrap.wrap(message["text"], wrap_chars) or [""]
-            bubble_h = 48.0 + 22.0 * len(wrapped)
+            reactions = message.get("reactions") or []
+            bubble_h = 48.0 + 22.0 * len(wrapped) + (16.0 if reactions else 0.0)
             heights.append(bubble_h)
             width = min(bubble_width, 60.0 + max((len(line) for line in wrapped), default=1) * 9.0)
             left = 24.0 if role == "received" else max(24.0, base_rect.width - 64.0 - width)
@@ -1444,7 +1443,6 @@ class _Builder:
                 size_px=19.0,
                 colour=self.palette.text,
             )
-            reactions = message.get("reactions") or []
             nodes = [bubble_bg, header_node, body_node]
             if reactions:
                 reaction_text = " ".join(
@@ -1472,23 +1470,22 @@ class _Builder:
                 bubble = self.merge("BubbleTextMerge", 3, bubble, extra)
             visible_values = [1.0 if state.message_count > index else 0.0 for state in states]
             visible = self.discrete("BubbleVisible", visible_values, 3)
-            if content_root is None:
-                content_root = self.merge("BubbleVisibility", 3, root, bubble, visible)
-            else:
-                bubble = self.merge("BubbleVisibility", 3, root, bubble, visible)
-                content_root = self.merge("Bubbles", 3, content_root, bubble)
+            content_root = self.merge("BubbleVisibility", 3, content_root, bubble, visible)
             cursor_y += bubble_h + 12.0
 
-        if content_root is None:
+        if not messages:
             return root
-        offsets = []
+        scroll_centres = []
         for state in states:
-            visible_height = sum(heights[: state.message_count])
+            rect = _body_rect(state.rect, spec["style"])
+            visible_height = 36.0 + sum(heights[: state.message_count])
             visible_height += 12.0 * max(0, state.message_count - 1)
-            offsets.append(max(0.0, visible_height - body_height))
-        scroll_centres = [
-            (0.5, 0.5 + offset / self.height) for offset in offsets
-        ]
+            extension = max(0.0, visible_height - rect.height)
+            scroll_y = max(0.0, extension - 22.0 * (state.scroll_line - 1))
+            scroll_centres.append((
+                0.5 + (rect.x - base_rect.x) / self.width,
+                0.5 + (scroll_y - rect.y + base_rect.y) / self.height,
+            ))
         scroll = self.point(prefix + "ChatScroll", scroll_centres, 4)
         clipped = self.add(
             prefix + "ChatClip",
@@ -1520,20 +1517,16 @@ class _Builder:
         body_mask: str,
     ) -> str:
         participants = spec["payload"].get("participants", [])
-        base_rect = Rect(
-            float(spec["rect"]["x"]),
-            float(spec["rect"]["y"]),
-            float(spec["rect"]["width"]),
-            float(spec["rect"]["height"]),
-        )
+        base_rect = _body_rect(Rect(**spec["rect"]), spec["style"])
         root = self._body_background(prefix, body_mask, self.palette.body)
+        all_tiles = self.background(prefix + "Participants", 3, (0.0, 0.0, 0.0, 0.0))
         columns = min(3, max(1, len(participants)))
         rows = max(1, (len(participants) + columns - 1) // columns)
         gap = 14.0
         available_w = max(1.0, base_rect.width - 32.0)
         available_h = max(1.0, base_rect.height - 32.0)
-        tile_w = (available_w - gap * (columns - 1)) / columns
-        tile_h = (available_h - gap * (rows - 1)) / rows
+        tile_w = max(1.0, (available_w - gap * (columns - 1)) / columns)
+        tile_h = max(1.0, (available_h - gap * (rows - 1)) / rows)
         for index, participant in enumerate(participants):
             column = index % columns
             row = index // columns
@@ -1660,7 +1653,9 @@ class _Builder:
                                 ("Center", _inp(ring_centre)),
                                 ("Width", _inp(tile_w / self.width)),
                                 ("Height", _inp(tile_h / self.height)),
-                                ("SoftEdge", _inp(0.04)),
+                                ("SoftEdge", _inp(0.003)),
+                                ("Solid", _inp(0)),
+                                ("BorderWidth", _inp(0.02)),
                                 ("Level", _as_input(ring_active)),
                             ),
                         ),
@@ -1674,8 +1669,21 @@ class _Builder:
             inputs.append(("EffectMask", _src(ring_mask, "Mask")))
             self.tools[ring] = _Ctor("Background", (("Inputs", _table(*inputs)),))
             tile = self.merge("CallRingMerge", 3, tile, ring)
-            root = self.merge("CallTiles", 3, root, tile)
-        return root
+            all_tiles = self.merge("CallTiles", 3, all_tiles, tile)
+
+        centres = [
+            (0.5 + (rect.x - base_rect.x) / self.width,
+             0.5 - (rect.y - base_rect.y) / self.height)
+            for rect in (_body_rect(state.rect, spec["style"]) for state in states)
+        ]
+        inputs = _table(
+            ("Input", _src(all_tiles)),
+            ("Center", _as_input(self.point(prefix + "CallPosition", centres, 4))),
+        )
+        shifted = self.add(
+            prefix + "CallTransform", _Ctor("Transform", (("Inputs", inputs),)), 4
+        )
+        return self.merge(prefix + "CallContent", 4, root, shifted, mask=body_mask)
 
     def _recording_overlay(
         self,
