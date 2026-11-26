@@ -252,7 +252,7 @@ function Process(req)
 		IMG_Document = self.Comp,
 		IMG_Width = designW,
 		IMG_Height = designH,
-		IMG_Depth = 3,
+		IMG_Depth = 7,
 	})
 	if out == nil then
 		print("StageOS Desktop: could not allocate the output image.")
@@ -269,7 +269,7 @@ function Process(req)
 			IMG_Document = self.Comp,
 			IMG_Width = 1,
 			IMG_Height = 1,
-			IMG_Depth = 3,
+			IMG_Depth = 7,
 		})
 		if src == nil then
 			print("StageOS Desktop: could not allocate the fallback wallpaper image.")
@@ -314,7 +314,7 @@ function Process(req)
 	params.hasInput = hasInput
 	node:SetParamBlock(params)
 
-	node:AddSampler("StageOSSrcSampler", TEX_FILTER_MODE_LINEAR,
+	node:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR,
 		TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
 	node:AddInput("src", src)
 	node:AddOutput("dst", out)

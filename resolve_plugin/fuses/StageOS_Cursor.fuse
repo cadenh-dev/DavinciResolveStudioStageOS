@@ -195,6 +195,16 @@ __KERNEL__ void StageOSCursorKernel(__CONSTANTREF__ StageOSCursorParams *params,
 ]]
 
 function Create()
+	InDesignWidth = self:AddInput("Canvas Width", "Width", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
+	InDesignHeight = self:AddInput("Canvas Height", "Height", {
+		LINKID_DataType = "Number",
+		INPID_InputControl = "SliderControl",
+		INP_Default = 0,
+	})
 	InX = self:AddInput("X", "X", {
 		LINKID_DataType = "Number",
 		INPID_InputControl = "SliderControl",
@@ -252,7 +262,7 @@ function Process(req)
 		return
 	end
 
-	local out = Image({ IMG_Like = img, IMG_Depth = 3 })
+	local out = Image({ IMG_Like = img, IMG_Depth = 7 })
 	if out == nil then
 		print("StageOS Cursor: could not allocate the output image.")
 		OutImage:Set(req, nil)
@@ -267,7 +277,7 @@ function Process(req)
 			IMG_Document = self.Comp,
 			IMG_Width = 1,
 			IMG_Height = 1,
-			IMG_Depth = 3,
+			IMG_Depth = 7,
 		})
 		if glyph == nil then
 			print("StageOS Cursor: could not allocate the fallback glyph image.")
@@ -290,8 +300,10 @@ function Process(req)
 	end
 
 	local params = node:GetParamBlock(StageOSCursorParams)
-	params.design[0] = outW
-	params.design[1] = outH
+	local designWidth = InDesignWidth:GetValue(req).Value
+	local designHeight = InDesignHeight:GetValue(req).Value
+	params.design[0] = designWidth > 0 and designWidth or outW
+	params.design[1] = designHeight > 0 and designHeight or outH
 	params.outSize[0] = outW
 	params.outSize[1] = outH
 	params.glyphSize[0] = glyphW
@@ -304,7 +316,7 @@ function Process(req)
 	params.hasGlyph = hasGlyph
 	node:SetParamBlock(params)
 
-	node:AddSampler("StageOSSrcSampler", TEX_FILTER_MODE_LINEAR,
+	node:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR,
 		TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
 	node:AddInput("src", img)
 	node:AddInput("glyph", glyph)
