@@ -162,7 +162,7 @@ class FakeTimeline:
             return []
         return list(self.tracks[track_type][index - 1])
 
-    def AppendToTimeline(self, entries: list[dict]):
+    def append(self, entries: list[dict]):
         self.append_calls.append(copy.deepcopy(entries))
         if self.fail_append:
             return []
@@ -235,6 +235,9 @@ class FakeMediaPool:
     def SetCurrentFolder(self, folder):
         self.current = folder
         return True
+
+    def AppendToTimeline(self, entries: list[dict]):
+        return self.project.current.append(entries)
 
     def ImportMedia(self, paths):
         self.import_calls.append(list(paths))
@@ -504,7 +507,7 @@ def test_fractional_rate_drop_frame_at_playhead(tmp_path, monkeypatch):
     assert result["start_frame"] == 1032
     assert result["timeline_name"] == "Scene"
     assert _carrier_entry(timeline)["recordFrame"] == 1032
-    assert "GlobalRange = { 1032, 1131 }" in Path(result["comp_path"]).read_text(encoding="utf-8")
+    assert "GlobalRange = { 0, 99 }" in Path(result["comp_path"]).read_text(encoding="utf-8")
 
 
 def test_drop_frame_rejects_skipped_label(tmp_path, monkeypatch):
@@ -666,3 +669,11 @@ def test_actual_carrier_at_tiny_resolution(tmp_path):
     builder._generate_carrier(carrier, 64, 36, Fraction(24), 4)
     assert carrier.is_file()
     builder._validate_carrier(carrier, 64, 36, Fraction(24), 4)
+
+
+def test_new_timeline_can_start_from_project_with_no_timelines(tmp_path, monkeypatch):
+    scene = _scene()
+    resolve, project = _setup(tmp_path, monkeypatch, scene, existing=False)
+    result = builder.build_scene(scene, resolve=resolve, output_dir=tmp_path / "out")
+    assert project.current.name == result["timeline_name"]
+    assert len(project.timelines) == 1

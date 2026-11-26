@@ -173,7 +173,7 @@ def _drop_frames_per_minute(nominal: int) -> int:
 
 def _is_drop_rate(rate: Fraction) -> bool:
     nominal = _nominal_fps(rate)
-    return nominal % 30 == 0 and rate != Fraction(nominal, 1)
+    return nominal in (30, 60, 120) and rate == Fraction(nominal * 1000, 1001)
 
 
 def _decimal_rate(rate: Fraction) -> str:
@@ -205,6 +205,8 @@ def _parse_timecode(text: object, rate: Fraction, *, drop_setting: bool = False)
     label_frames = (hours * 3600 + minutes * 60 + seconds) * nominal + frames
     if not drop:
         return label_frames
+    if not _is_drop_rate(rate):
+        raise ResolveBuildError(f"drop-frame label {text!r} is incompatible with {rate} fps")
     dropped_per_minute = _drop_frames_per_minute(nominal)
     total_minutes = hours * 60 + minutes
     if total_minutes % 10 != 0 and seconds == 0 and frames < dropped_per_minute:
@@ -216,9 +218,9 @@ def _parse_timecode(text: object, rate: Fraction, *, drop_setting: bool = False)
     return label_frames - dropped
 
 
-def _day_frames(rate: Fraction) -> int:
+def _day_frames(rate: Fraction, drop: bool) -> int:
     nominal = _nominal_fps(rate)
-    if _is_drop_rate(rate):
+    if drop:
         dropped = _drop_frames_per_minute(nominal) * (1440 - 144)
         return 24 * 3600 * nominal - dropped
     return 24 * 3600 * nominal
@@ -855,11 +857,11 @@ def _ensure_tracks(
 
 
 def _append_one(
-    timeline: Any,
+    media_pool: Any,
     entry: dict[str, object],
     operation: str,
 ) -> Any:
-    appender = getattr(timeline, "AppendToTimeline", None)
+    appender = getattr(media_pool, "AppendToTimeline", None)
     if not callable(appender):
         raise ResolveBuildError(f"{operation} failed: no AppendToTimeline()")
     result = _call(operation, appender, [entry])
@@ -1012,50 +1014,22 @@ def _verify_fusion_comp(item: Any, comp_path: Path) -> None:
         raise ResolveBuildError(
             f"import Fusion comp failed: Fusion comp count {count!r} is less than 1"
         )
-    comp = None
-    for name, args in (
-        ("GetFusionCompByIndex", (1,)),
-        ("GetFusionCompByIndex", (0,)),
-    ):
-        getter = getattr(item, name, None)
-        if not callable(getter):
-            continue
-        try:
-            candidate = getter(*args)
-        except Exception:
-            continue
-        if candidate:
-            comp = candidate
-            break
-    if comp is None:
-        for name in ("GetFusionComp",):
-            getter = getattr(item, name, None)
-            if callable(getter):
-                try:
-                    candidate = getter()
-                except Exception:
-                    continue
-                if candidate:
-                    comp = candidate
-                    break
-    if comp is not None:
-        finder = getattr(comp, "FindTool", None)
-        if callable(finder):
-            try:
-                tool = finder("MediaOut1")
-            except Exception as exc:
-                raise _error("find MediaOut1 in Fusion comp", finder, exc) from exc
-            if tool is not None:
-                get_input = getattr(tool, "GetInput", None)
-                if callable(get_input):
-                    try:
-                        connection = get_input("Input")
-                    except Exception as exc:
-                        raise _error("verify MediaOut1 input", get_input, exc) from exc
-                    if not connection:
-                        raise ResolveBuildError(
-                            f"Fusion MediaOut1 input is not connected (observed {connection!r})"
-                        )
+    comp = result
+    if not callable(getattr(comp, "FindTool", None)):
+        getter = getattr(item, "GetFusionCompByIndex", None)
+        comp = _call("find imported Fusion comp", getter, count_value) if callable(getter) else None
+    finder = getattr(comp, "FindTool", None)
+    if not callable(finder):
+        raise ResolveBuildError("imported Fusion comp does not expose its tools")
+    output = _call("find MediaOut1 in Fusion comp", finder, "MediaOut1")
+    if not output:
+        raise ResolveBuildError("Fusion composition is missing MediaOut1")
+    get_main = getattr(output, "FindMainInput", None)
+    if callable(get_main):
+        main = _call("find MediaOut1 image input", get_main, 1)
+        get_connected = getattr(main, "GetConnectedOutput", None)
+        if not callable(get_connected) or not _call("verify MediaOut1 connection", get_connected):
+            raise ResolveBuildError("Fusion MediaOut1 input is not connected")
 
 
 # ---------------------------------------------------------------------------
@@ -1252,7 +1226,7 @@ def _build_locked(
 ) -> dict:
     manager, project, media_pool = _project_and_resolve(resolve)
     previous_timeline = _current_timeline(project)
-    if previous_timeline is None:
+    if insert_at_playhead and previous_timeline is None:
         raise ResolveBuildError(
             "get current timeline failed (observed None); open a timeline first"
         )
@@ -1299,10 +1273,11 @@ def _build_locked(
             "read timeline start timecode",
             _require_method(previous_timeline, "GetStartTimecode", "read timeline start timecode"),
         )
+        drop_setting = drop_setting or any(";" in str(tc) for tc in (current_tc, start_tc))
         parsed_current = _parse_timecode(current_tc, rate, drop_setting=drop_setting)
         parsed_start = _parse_timecode(start_tc, rate, drop_setting=drop_setting)
         if parsed_current < parsed_start:
-            parsed_current += _day_frames(rate)
+            parsed_current += _day_frames(rate, drop_setting)
         timeline_start = _timeline_start(previous_timeline)
         start_frame = parsed_current - parsed_start + timeline_start
         if start_frame < timeline_start:
@@ -1395,6 +1370,8 @@ def _build_locked(
             frames = _clip_frame_count(clip)
             if frames is None:
                 frames = _probe_source_frames(path)
+            if frames is None:
+                raise ResolveBuildError(f"resolve media duration failed for {path}")
             if frames is not None:
                 if binding.in_frame < 0 or binding.in_frame >= frames:
                     raise ResolveBuildError(
@@ -1414,7 +1391,7 @@ def _build_locked(
                 build_dir,
                 media_ids=media_ids,
                 media_frames=media_frames,
-                frame_offset=start_frame,
+                frame_offset=0,
             )
         except SceneError:
             raise
@@ -1428,7 +1405,7 @@ def _build_locked(
             )
 
         carrier_item = _append_one(
-            target_timeline,
+            media_pool,
             {
                 "mediaPoolItem": carrier_clip,
                 "startFrame": 0,
@@ -1447,6 +1424,8 @@ def _build_locked(
                 "append carrier range mismatch (observed "
                 f"{observed_start}+{observed_duration}, expected {start_frame}+{duration})"
             )
+        if not _item_in_track(target_timeline, "video", video_index, carrier_item):
+            raise ResolveBuildError("append carrier failed: item is not on the StageOS video track")
         _verify_fusion_comp(carrier_item, comp_path)
 
         if stem_path is not None:
@@ -1458,16 +1437,16 @@ def _build_locked(
                 "recordFrame": start_frame,
             }
             try:
-                audio_item = _append_one(target_timeline, audio_entry, "append SFX stem")
+                audio_item = _append_one(media_pool, audio_entry, "append SFX stem")
             except ResolveBuildError as first_error:
                 message = str(first_error)
-                if "observed None" not in message and "expected 1" not in message:
+                if not any(reason in message for reason in ("observed None", "observed False", "0 appended items")):
                     raise
                 bounded = dict(audio_entry)
                 bounded["startFrame"] = 0
                 bounded["endFrame"] = _clip_frame_count(audio_clip) or duration
                 audio_item = _append_one(
-                    target_timeline, bounded, "append SFX stem (bounded)"
+                    media_pool, bounded, "append SFX stem (bounded)"
                 )
             appended.append((target_timeline, audio_item))
             audio_start = _item_start(audio_item)
