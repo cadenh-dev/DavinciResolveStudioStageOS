@@ -871,7 +871,12 @@ def _init_action_state(
     if spec.get("_replay_events") is not None:
         state["replay_events"] = spec["_replay_events"]
         state["replay_mode"] = spec["_replay_mode"]
-        state["replay_offset"] = int(spec["_replay_offset"])
+        state["replay_offset"] = int(spec["_replay_offset"]) + timing.start - timing.requested_start
+        clicks = {}
+        for event in state["replay_events"]:
+            if event.kind != "move":
+                clicks.setdefault(event.frame, []).append(event.kind)
+        state["replay_clicks"] = clicks
         payload = state["window"].payload
         state["source_width"] = float(
             payload.get("source_width", state["window"].spec["rect"]["width"])
@@ -916,17 +921,13 @@ def _step_action(
             rect.y + (source.y / state["source_height"]) * rect.height,
         )
         down = cursor.down
-        for event in state["replay_events"]:
-            absolute = state["replay_offset"] + event.frame
-            if absolute != frame:
-                continue
-            if event.kind == "click_down":
-                down = True
-                touched = True
-                sfx.append(SfxEvent(frame, "click_down", state.get("target_id")))
-            elif event.kind == "click_up":
-                down = False
-                sfx.append(SfxEvent(frame, "click_up", state.get("target_id")))
+        for kind in state["replay_clicks"].get(local, ()):
+            down = kind == "click_down"
+            touched |= down
+            sfx.append(SfxEvent(frame, kind, state.get("target_id")))
+        if down and frame + 1 == timing.end == timing.start + duration:
+            down = False
+            sfx.append(SfxEvent(frame, "click_up", state.get("target_id")))
         return replace(cursor, position=position, visible=True, down=down), touched
 
     if action in MOVEMENT_ACTIONS or action == "path":
@@ -1042,18 +1043,18 @@ def _step_action(
 
 def _apply_filter(window: _WindowRuntime, params: Mapping[str, Any]) -> None:
     rect = params["rect"]
-    absolute = Rect(
-        window.rect.x + float(rect["x"]),
-        window.rect.y + float(rect["y"]),
+    local = Rect(
+        float(rect["x"]),
+        float(rect["y"]),
         float(rect["width"]),
         float(rect["height"]),
     )
-    remaining = [item for item in window.filters if item.rect != absolute]
+    remaining = [item for item in window.filters if item.rect != local]
     if params["mode"] != "off":
         remaining.append(
             FilterState(
                 mode=params["mode"],
-                rect=absolute,
+                rect=local,
                 strength=float(params.get("strength", 1.0)),
             )
         )

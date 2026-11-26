@@ -392,3 +392,43 @@ def test_action_timing_is_frozen():
     timing = ActionTiming(0, "move", None, 3, 3, 9, "scheduled")
     with pytest.raises(Exception):
         timing.start = 4
+
+
+def test_queued_replay_keeps_trajectory_and_clicks_together(tmp_path):
+    write_recording_assets(tmp_path)
+    scene = recording_scene("faithful", [move_action(0, 10, (700, 500))])
+    scene["cursor_policy"] = "queue"
+    compiled = compile_scene(scene, asset_root=tmp_path)
+
+    assert compiled.actions[-1].start == 10
+    assert compiled.frames[19].cursor.position.x == 100
+    assert compiled.frames[20].cursor.position.x == 300
+    assert [(cue.frame, cue.kind) for cue in compiled.sfx if cue.kind.startswith("click")] == [
+        (20, "click_down"),
+        (22, "click_up"),
+    ]
+
+
+def test_filter_region_stays_window_relative_and_can_be_cleared_after_drag():
+    region = {"x": 10, "y": 15, "width": 35, "height": 40}
+    actions = [
+        {
+            "action": "filter", "target_window_id": "note",
+            "start_frame": 0, "duration_frames": 1,
+            "params": {"mode": "blur", "rect": region},
+        },
+        {
+            "action": "drag", "target_window_id": "note",
+            "start_frame": 2, "duration_frames": 6,
+            "params": {"point": {"x": 300, "y": 200}},
+        },
+        {
+            "action": "filter", "target_window_id": "note",
+            "start_frame": 8, "duration_frames": 1,
+            "params": {"mode": "off", "rect": region},
+        },
+    ]
+    compiled = compile_scene(make_scene(actions=actions, windows=[note_window()]))
+    assert compiled.frames[7].windows[0].rect.x == 300
+    assert compiled.frames[7].windows[0].filters[0].rect.x == 10
+    assert not compiled.frames[8].windows[0].filters
