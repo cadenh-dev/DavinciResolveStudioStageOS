@@ -1,0 +1,97 @@
+{
+  Tools = ordered() {
+    StageOS_StickyNote = MacroOperator {
+      Inputs = ordered() {
+        Input1 = InstanceInput {
+          SourceOp = "Text1",
+          Source = "StyledText",
+          Default = "Review\010\010Greeting looks good.",
+        },
+        Input2 = InstanceInput {
+          SourceOp = "WindowFrame1",
+          Source = "Theme",
+          Default = 0,
+        },
+        Input3 = InstanceInput {
+          SourceOp = "Transform1",
+          Source = "Center",
+          Name = "Position",
+          Default = { 0.5, 0.5 },
+        },
+        Input4 = InstanceInput {
+          SourceOp = "Transform1",
+          Source = "Size",
+          Name = "Scale",
+          Default = { 0.62, 0.62 },
+        },
+      },
+      Outputs = {
+        MainOutput1 = InstanceOutput {
+          SourceOp = "Transform1",
+          Source = "Output",
+        }
+      },
+      ViewInfo = GroupInfo { Pos = { 0, 0 } },
+      Tools = ordered() {
+        Background1 = Background { Inputs = { Width = Input { Value = 960 }, Height = Input { Value = 600 }, TopLeftRed = Input { Value = 1 }, TopLeftGreen = Input { Value = 0.9568627450980393 }, TopLeftBlue = Input { Value = 0.7215686274509804 }, TopLeftAlpha = Input { Value = 1 } }, ViewInfo = OperatorInfo { Pos = { 100, 100 } } },
+        Text1 = TextPlus {
+          Inputs = {
+            Width = Input { Value = 960 },
+            Height = Input { Value = 600 },
+            StyledText = Input { Value = "Review\010\010Greeting looks good." },
+            Font = Input { Value = "DejaVu Sans" },
+            Style = Input { Value = "Book" },
+            Size = Input { Value = 0.048 },
+            Center = { 0.035416666666666666, 0.056666666666666664 },
+            HorizontalJustificationNew = Input { Value = 0 },
+            VerticalJustificationNew = Input { Value = 2 },
+            Red1 = Input { Value = 0.12549019607843137 },
+            Green1 = Input { Value = 0.1568627450980392 },
+            Blue1 = Input { Value = 0.2 },
+            Alpha1 = Input { Value = 1 },
+          },
+          ViewInfo = OperatorInfo { Pos = { 100, 60 } },
+        },
+        Merge1 = Merge { Inputs = { Background = Input { SourceOp = "Background1", Source = "Output" }, Foreground = Input { SourceOp = "Text1", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 400, 100 } } },
+        WindowFrame1 = Fuse.StageOSWindowFrame {
+          Inputs = {
+            Input = Input { SourceOp = "Merge1", Source = "Output" },
+            Width = Input { Value = 960 },
+            Height = Input { Value = 600 },
+            WindowX = Input { Value = 0 },
+            WindowY = Input { Value = 0 },
+            WindowWidth = Input { Value = 960 },
+            WindowHeight = Input { Value = 600 },
+            Radius = Input { Value = 12 },
+            ShadowSoftness = Input { Value = 20 },
+            Theme = Input { Value = 0 },
+            Style = Input { Value = 2 },
+            TitleHeight = Input { Value = 0 },
+          },
+          ViewInfo = OperatorInfo { Pos = { 700, 100 } },
+        },
+        TextTitle = TextPlus {
+          Inputs = {
+            Width = Input { Value = 960 },
+            Height = Input { Value = 600 },
+            StyledText = Input { Value = "Review" },
+            Font = Input { Value = "DejaVu Sans" },
+            Style = Input { Value = "Book" },
+            Size = Input { Value = 0.036 },
+            Center = { 0.025, 0.03 },
+            HorizontalJustificationNew = Input { Value = 0 },
+            VerticalJustificationNew = Input { Value = 2 },
+            Red1 = Input { Value = 0.12549019607843137 },
+            Green1 = Input { Value = 0.1568627450980392 },
+            Blue1 = Input { Value = 0.2 },
+            Alpha1 = Input { Value = 1 },
+          },
+          ViewInfo = OperatorInfo { Pos = { 700, 40 } },
+        },
+        MergeTitle = Merge { Inputs = { Background = Input { SourceOp = "WindowFrame1", Source = "Output" }, Foreground = Input { SourceOp = "TextTitle", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 700, 160 } } },
+        Transform1 = Transform { Inputs = { Center = { 0.5, 0.5 }, Size = { 0.62, 0.62 }, Pivot = { 0.5, 0.5 }, Input = Input { SourceOp = "MergeTitle", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 820, 40 } } },
+      },
+    }
+  },
+  ActiveTool = "StageOS_StickyNote"
+}

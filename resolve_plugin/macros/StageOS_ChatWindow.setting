@@ -1,0 +1,125 @@
+{
+  Tools = ordered() {
+    StageOS_ChatWindow = MacroOperator {
+      Inputs = ordered() {
+        Input1 = InstanceInput {
+          SourceOp = "Text1",
+          Source = "StyledText",
+          Default = "Alex\010\010The demo is ready.",
+        },
+        Input2 = InstanceInput {
+          SourceOp = "Text2",
+          Source = "StyledText",
+          Default = "You\010\010Taking a look now.",
+        },
+        Input3 = InstanceInput {
+          SourceOp = "WindowFrame1",
+          Source = "Theme",
+          Default = 0,
+        },
+        Input4 = InstanceInput {
+          SourceOp = "Transform1",
+          Source = "Center",
+          Name = "Position",
+          Default = { 0.5, 0.5 },
+        },
+        Input5 = InstanceInput {
+          SourceOp = "Transform1",
+          Source = "Size",
+          Name = "Scale",
+          Default = { 0.62, 0.62 },
+        },
+      },
+      Outputs = {
+        MainOutput1 = InstanceOutput {
+          SourceOp = "Transform1",
+          Source = "Output",
+        }
+      },
+      ViewInfo = GroupInfo { Pos = { 0, 0 } },
+      Tools = ordered() {
+        Background1 = Background { Inputs = { Width = Input { Value = 960 }, Height = Input { Value = 600 }, TopLeftRed = Input { Value = 0.9607843137254902 }, TopLeftGreen = Input { Value = 0.9686274509803922 }, TopLeftBlue = Input { Value = 0.9803921568627451 }, TopLeftAlpha = Input { Value = 1 } }, ViewInfo = OperatorInfo { Pos = { 100, 100 } } },
+        BubbleA = Background { Inputs = { Width = Input { Value = 960 }, Height = Input { Value = 600 }, TopLeftRed = Input { Value = 0.9215686274509803 }, TopLeftGreen = Input { Value = 0.9372549019607843 }, TopLeftBlue = Input { Value = 0.9529411764705882 }, TopLeftAlpha = Input { Value = 1 } }, ViewInfo = OperatorInfo { Pos = { 100, 160 } } },
+        BubbleB = Background { Inputs = { Width = Input { Value = 960 }, Height = Input { Value = 600 }, TopLeftRed = Input { Value = 0.8117647058823529 }, TopLeftGreen = Input { Value = 0.8901960784313725 }, TopLeftBlue = Input { Value = 0.9882352941176471 }, TopLeftAlpha = Input { Value = 1 } }, ViewInfo = OperatorInfo { Pos = { 100, 220 } } },
+        Text1 = TextPlus {
+          Inputs = {
+            Width = Input { Value = 960 },
+            Height = Input { Value = 600 },
+            StyledText = Input { Value = "Alex\010\010The demo is ready." },
+            Font = Input { Value = "DejaVu Sans" },
+            Style = Input { Value = "Book" },
+            Size = Input { Value = 0.032 },
+            Center = { 0.07291666666666667, 0.3 },
+            HorizontalJustificationNew = Input { Value = 0 },
+            VerticalJustificationNew = Input { Value = 2 },
+            Red1 = Input { Value = 0.12549019607843137 },
+            Green1 = Input { Value = 0.1568627450980392 },
+            Blue1 = Input { Value = 0.2 },
+            Alpha1 = Input { Value = 1 },
+          },
+          ViewInfo = OperatorInfo { Pos = { 400, 160 } },
+        },
+        Text2 = TextPlus {
+          Inputs = {
+            Width = Input { Value = 960 },
+            Height = Input { Value = 600 },
+            StyledText = Input { Value = "You\010\010Taking a look now." },
+            Font = Input { Value = "DejaVu Sans" },
+            Style = Input { Value = "Book" },
+            Size = Input { Value = 0.032 },
+            Center = { 0.5833333333333334, 0.5 },
+            HorizontalJustificationNew = Input { Value = 0 },
+            VerticalJustificationNew = Input { Value = 2 },
+            Red1 = Input { Value = 0.12549019607843137 },
+            Green1 = Input { Value = 0.1568627450980392 },
+            Blue1 = Input { Value = 0.2 },
+            Alpha1 = Input { Value = 1 },
+          },
+          ViewInfo = OperatorInfo { Pos = { 400, 220 } },
+        },
+        MergeBubble1 = Merge { Inputs = { Background = Input { SourceOp = "Background1", Source = "Output" }, Foreground = Input { SourceOp = "BubbleA", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 400, 160 } } },
+        MergeText1 = Merge { Inputs = { Background = Input { SourceOp = "MergeBubble1", Source = "Output" }, Foreground = Input { SourceOp = "Text1", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 400, 180 } } },
+        MergeBubble2 = Merge { Inputs = { Background = Input { SourceOp = "MergeText1", Source = "Output" }, Foreground = Input { SourceOp = "BubbleB", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 400, 220 } } },
+        MergeText2 = Merge { Inputs = { Background = Input { SourceOp = "MergeBubble2", Source = "Output" }, Foreground = Input { SourceOp = "Text2", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 400, 240 } } },
+        WindowFrame1 = Fuse.StageOSWindowFrame {
+          Inputs = {
+            Input = Input { SourceOp = "MergeText2", Source = "Output" },
+            Width = Input { Value = 960 },
+            Height = Input { Value = 600 },
+            WindowX = Input { Value = 0 },
+            WindowY = Input { Value = 0 },
+            WindowWidth = Input { Value = 960 },
+            WindowHeight = Input { Value = 600 },
+            Radius = Input { Value = 12 },
+            ShadowSoftness = Input { Value = 20 },
+            Theme = Input { Value = 0 },
+            Style = Input { Value = 1 },
+            TitleHeight = Input { Value = 30 },
+          },
+          ViewInfo = OperatorInfo { Pos = { 700, 100 } },
+        },
+        TextTitle = TextPlus {
+          Inputs = {
+            Width = Input { Value = 960 },
+            Height = Input { Value = 600 },
+            StyledText = Input { Value = "Team" },
+            Font = Input { Value = "DejaVu Sans" },
+            Style = Input { Value = "Book" },
+            Size = Input { Value = 0.036 },
+            Center = { 0.025, 0.03 },
+            HorizontalJustificationNew = Input { Value = 0 },
+            VerticalJustificationNew = Input { Value = 2 },
+            Red1 = Input { Value = 0.12549019607843137 },
+            Green1 = Input { Value = 0.1568627450980392 },
+            Blue1 = Input { Value = 0.2 },
+            Alpha1 = Input { Value = 1 },
+          },
+          ViewInfo = OperatorInfo { Pos = { 700, 40 } },
+        },
+        MergeTitle = Merge { Inputs = { Background = Input { SourceOp = "WindowFrame1", Source = "Output" }, Foreground = Input { SourceOp = "TextTitle", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 700, 160 } } },
+        Transform1 = Transform { Inputs = { Center = { 0.5, 0.5 }, Size = { 0.62, 0.62 }, Pivot = { 0.5, 0.5 }, Input = Input { SourceOp = "MergeTitle", Source = "Output" } }, ViewInfo = OperatorInfo { Pos = { 820, 40 } } },
+      },
+    }
+  },
+  ActiveTool = "StageOS_ChatWindow"
+}
